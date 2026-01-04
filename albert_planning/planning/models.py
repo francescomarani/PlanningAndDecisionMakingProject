@@ -96,91 +96,61 @@ class DifferentialDriveDynamics:
 
 class ManipulatorDynamics:
     """
-    Lightweight arm dynamics wrapper that exposes double-integrator state
-    dynamics plus inverse-dynamics and forward-kinematics helpers.
-
-    - State: x = [q, qdot] (joint positions/velocities for the selected arm joints)
+    Simplified arm dynamics for double-integrator with inverse dynamics from Adam.
+    
+    - State: x = [q, qdot] (joint positions/velocities)
     - Input: u = qddot (joint accelerations)
-    - Continuous dynamics: xdot = [qdot, qddot]
-    - Discrete dynamics: q_{k+1} = q_k + dt*qdot_k + 0.5*dt^2*u_k,
-                         qdot_{k+1} = qdot_k + dt*u_k
-
-    For inverse dynamics a constant mass matrix / bias is estimated once from
-    PyBullet (if available) and then used symbolically in CasADi. If mass/bias
-    functions are provided, those override the estimate.
+    - Discrete dynamics: q_{k+1} = q_k + dt*qdot_k, qdot_{k+1} = qdot_k + dt*qddot_k
+    - Inverse dynamics: tau = M(q)*qddot + h(q, qdot) via Adam/CasADi
     """
 
-    def __init__(
-        self,
-        robot,
-        arm_indices,
-        dt,
-        ee_link_index=None,
-        mass_matrix_fun=None,
-        bias_force_fun=None,
-        fk_fun=None,
-    ):
+    def __init__(self, robot, arm_indices, dt, urdf_path=None):
         """
         Args:
-            robot: DifferentialDriveRobot (or GenericRobot) instance already loaded in PyBullet.
-            arm_indices: iterable of action-space indices that correspond to arm joints (e.g. [2,3,...]).
-            dt: timestep used by the controller/simulator.
-            ee_link_index: optional PyBullet link index for the end-effector.
-            mass_matrix_fun: optional callable M(q) -> (n,n) CasADi expression.
-            bias_force_fun: optional callable h(q,qdot) -> (n,) CasADi expression.
-            fk_fun: optional callable fk(q) -> (3,) CasADi expression for EE position.
+            robot: Robot instance with PyBullet loaded
+            arm_indices: list of action-space indices for arm joints (e.g. [2,3,4,5,6,7,8])
+            dt: timestep
+            urdf_path: path to URDF file (uses robot._urdf_file if None)
         """
         self.robot = robot
         self.arm_indices = list(arm_indices)
         self.dt = float(dt)
         self.n = len(self.arm_indices)
-        self.ee_link_index = ee_link_index
-        self.ee_link_name = None
-
-        # Limits pulled from the robot when available.
-        self.q_min, self.q_max = self._extract_limits("_limit_pos_j", offset=1, default=10.0)
-        self.qd_min, self.qd_max = self._extract_limits("_limit_vel_j", offset=1, default=5.0)
-        self.tau_min, self.tau_max = self._extract_limits("_limit_tor_j", offset=0, default=20.0)
-
-        # CasADi symbols
+        
+        # Extract joint limits
+        self.q_min, self.q_max = self._extract_limits("_limit_pos_j", offset=1, default=3.0)
+        self.qd_min, self.qd_max = self._extract_limits("_limit_vel_j", offset=1, default=2.0)
+        self.tau_min, self.tau_max = self._extract_limits("_limit_tor_j", offset=0, default=50.0)
+        
+        # Acceleration limits - try robot limits, otherwise use generous defaults
+        try:
+            acc = robot._limit_acc_j
+            self.u_min = np.array([acc[0, idx] for idx in arm_indices])
+            self.u_max = np.array([acc[1, idx] for idx in arm_indices])
+        except Exception:
+            # Use generous defaults to avoid infeasibility
+            self.u_min = -np.ones(self.n) * 10.0
+            self.u_max = np.ones(self.n) * 10.0
+        
+        
+        # CasADi symbols for dynamics
         q = cs.SX.sym("q", self.n)
         qd = cs.SX.sym("qd", self.n)
         qdd = cs.SX.sym("qdd", self.n)
         state = cs.vertcat(q, qd)
-
-        # Continuous xdot = [qd; qdd]
-        xdot = cs.vertcat(qd, qdd)
-        self.f = cs.Function("f", [state, qdd], [xdot])
-
-        # Discrete Euler step
-        q_next = q + self.dt * qd
-        qd_next = qd + self.dt * qdd
-        self.discrete_f = cs.Function("discrete_f", [state, qdd], [cs.vertcat(q_next, qd_next)])
-
-        # Try to build FK and inverse dynamics from URDF via KinDynComputations
-        kindyn_fk, kindyn_inv_dyn = self._build_kindyn_functions(fk_fun, mass_matrix_fun, bias_force_fun)
-
-        if kindyn_fk is not None:
-            self.fk = kindyn_fk
-        else:
-            ee = cs.SX.zeros(3)
-            self.fk = cs.Function("fk", [q], [ee])
-
-        if kindyn_inv_dyn is not None:
-            self.inv_dyn = kindyn_inv_dyn
-        else:
-            # Mass matrix / bias fallback
-            M_expr, h_expr = self._build_mass_bias(mass_matrix_fun, bias_force_fun)
-            tau = cs.mtimes(M_expr, qdd) + h_expr
-            self.inv_dyn = cs.Function("inv_dyn", [state, qdd], [tau])
+        rhs = cs.vertcat(qd, qdd)
+        self.f = cs.Function("f", [state, qdd], [rhs])
+        
+        # Double integrator discrete dynamics (simple Euler)
+        #q_next = q + self.dt * qd
+        #qd_next = qd + self.dt * qdd
+        #self.discrete_f = cs.Function("discrete_f", [state, qdd], [cs.vertcat(q_next, qd_next)])
+        
+        # Build inverse dynamics with Adam
+        self.inv_dyn = self._build_inverse_dynamics(urdf_path)
 
     def _extract_limits(self, attr, offset, default):
-        """
-        Helper to slice limits for the arm joints from the robot.
-        attr: name of the limit array on the robot (e.g., _limit_pos_j).
-        offset: index offset needed to map action index -> limit row (1 for positions/velocities).
-        default: fallback absolute bound magnitude.
-        """
+        """Extract joint limits from robot."""
         try:
             limits = getattr(self.robot, attr)
             lo = np.array([limits[0, idx + offset] for idx in self.arm_indices])
@@ -190,137 +160,61 @@ class ManipulatorDynamics:
             hi = np.ones(self.n) * float(default)
         return lo, hi
 
-    def _build_mass_bias(self, mass_matrix_fun, bias_force_fun):
-        """
-        Build CasADi expressions for M(q) and h(q, qd).
-        If user provides callables, use them; otherwise estimate once from PyBullet and
-        freeze as constants to keep the expressions compatible with CasADi.
-        """
-        if mass_matrix_fun is not None:
-            def _M(q_sym):
-                return mass_matrix_fun(q_sym)
-        else:
-            M_const = self._estimate_mass_matrix()
-            def _M(_q_sym):
-                return cs.DM(M_const) if M_const is not None else cs.SX.eye(self.n)
+    import casadi as cs
 
-        if bias_force_fun is not None:
-            def _h(q_sym, qd_sym):
-                return bias_force_fun(q_sym, qd_sym)
-        else:
-            h_const = self._estimate_bias_forces()
-            def _h(_q_sym, _qd_sym):
-                return cs.DM(h_const) if h_const is not None else cs.SX.zeros(self.n)
-
-        q = cs.SX.sym("q_tmp", self.n)
-        qd = cs.SX.sym("qd_tmp", self.n)
-        M_expr = _M(q)
-        h_expr = _h(q, qd)
-        return M_expr, h_expr
-
-    def _build_kindyn_functions(self, fk_fun_override, mass_matrix_fun, bias_force_fun):
-        """
-        Attempt to build FK and inverse dynamics using adam.casadi.computations.KinDynComputations.
-        Returns (fk_function, inv_dyn_function) or (None, None) on failure.
-        """
-        if fk_fun_override is not None:
-            # If user already provided FK, skip KinDyn for FK but still try for ID if possible
-            fk_fun = fk_fun_override
-        else:
-            fk_fun = None
-        inv_fun = None
-
-        try:
-            urdf_path = getattr(self.robot, "_urdf_file", None)
-            if urdf_path is None:
-                return fk_fun, inv_fun
-            # Build joint name list for the selected arm indices
-            joint_name_list = [self.robot._joint_names[idx] for idx in self.arm_indices]
-            kinDyn = KinDynComputations(urdf_path, joint_name_list)
-
-            # Base configuration for fixed base
-            H_b = cs.SX.eye(4)
-            v_b = cs.SX.zeros(6)
-
-            # Mass matrix and bias
-            bias_fun = kinDyn.bias_force_fun()
-            mass_fun = kinDyn.mass_matrix_fun()
-
-            bias_full = bias_fun(H_b, cs.SX.sym("q_tmp", self.n), v_b, cs.SX.sym("qd_tmp", self.n))
-            M_full = mass_fun(H_b, cs.SX.sym("q_tmp2", self.n))
-            # If floating base terms are present, strip first 6 rows/cols
-            def _strip(mat):
-                if mat.shape[0] >= self.n + 6:
-                    return mat[6:, 6:] if len(mat.shape) == 2 else mat[6:]
-                return mat
-            h_expr = _strip(bias_full)
-            M_expr = _strip(M_full)
-
-            q = cs.SX.sym("q", self.n)
-            qd = cs.SX.sym("qd", self.n)
-            qdd = cs.SX.sym("qdd", self.n)
-            state = cs.vertcat(q, qd)
-            tau = cs.mtimes(M_expr, qdd) + h_expr
-            inv_fun = cs.Function("inv_dyn", [state, qdd], [tau])
-
-            # Forward kinematics: use provided override or build from KinDyn
-            if fk_fun is None:
-                # pick end-effector frame name
-                if self.ee_link_name:
-                    frame_name = self.ee_link_name
-                else:
-                    # try to infer from last arm joint's child link name
-                    try:
-                        pb_idx = self.robot._robot_joints[self.arm_indices[-1]]
-                        frame_name = self.robot._link_names[pb_idx]
-                    except Exception:
-                        frame_name = None
-                if frame_name is not None and frame_name in kinDyn.rbdalgos.model.links.keys():
-                    fk_cas = kinDyn.forward_kinematics_fun(frame_name)
-                    ee_pos = fk_cas(H_b, q)[:3, 3]
-                    fk_fun = cs.Function("fk", [q], [ee_pos])
-        except Exception:
-            return fk_fun, inv_fun
-
-        return fk_fun, inv_fun
-
-    def _estimate_mass_matrix(self):
-        """Estimate a constant mass matrix from the current PyBullet state."""
-        if self.robot is None or not hasattr(self.robot, "_robot"):
-            return None
-        try:
-            pb_joint_ids = [self.robot._robot_joints[idx] for idx in self.arm_indices]
-            joint_states = p.getJointStates(self.robot._robot, self.robot._robot_joints)
-            q_full = [js[0] for js in joint_states]
-            M_full = np.array(p.calculateMassMatrix(self.robot._robot, q_full))
-            # Slice to arm subspace
-            M = M_full[np.ix_(pb_joint_ids, pb_joint_ids)]
-            return M
-        except Exception:
-            return None
-
-    def _estimate_bias_forces(self):
-        """Estimate a constant bias term (e.g., gravity) from the current PyBullet state."""
-        if self.robot is None or not hasattr(self.robot, "_robot"):
-            return None
-        try:
-            pb_joint_ids = [self.robot._robot_joints[idx] for idx in self.arm_indices]
-            joint_states = p.getJointStates(self.robot._robot, self.robot._robot_joints)
-            q_full = [js[0] for js in joint_states]
-            qd_full = [js[1] for js in joint_states]
-            zero_acc = [0.0] * len(q_full)
-            tau_full = np.array(p.calculateInverseDynamics(self.robot._robot, q_full, qd_full, zero_acc))
-            tau = tau_full[pb_joint_ids]
-            return tau
-        except Exception:
-            return None
-
-    def current_ee_position(self):
-        """
-        Returns the current end-effector position from PyBullet if link index is known.
-        """
-        if self.ee_link_index is None or not hasattr(self.robot, "_robot"):
-            return np.full(3, np.nan)
-        state = p.getLinkState(self.robot._robot, self.ee_link_index, computeLinkVelocity=0)
-        return np.array(state[0])
+    def _build_inverse_dynamics(self, urdf_path):
+        """Build inverse dynamics con Pinocchio - approssimazione lineare."""
+        import pinocchio as pin
+        import numpy as np
         
+        print("\n=== Building Inverse Dynamics (Linear Approximation) ===")
+        
+        if urdf_path is None:
+            urdf_path = getattr(self.robot, "_urdf_file", None)
+        if urdf_path is None:
+            raise RuntimeError("URDF path not provided")
+        
+        # Load and reduce model
+        model = pin.buildModelFromUrdf(urdf_path)
+        arm_joints = ["mmrobot_joint1", "mmrobot_joint2", "mmrobot_joint3",
+                    "mmrobot_joint4", "mmrobot_joint5", "mmrobot_joint6", 
+                    "mmrobot_joint7"]
+        
+        arm_joint_ids = [model.getJointId(jn) for jn in arm_joints 
+                        if model.existJointName(jn)]
+        joints_to_lock = [i for i in range(1, model.njoints) 
+                        if i not in arm_joint_ids]
+        
+        model_red = pin.buildReducedModel(model, joints_to_lock, pin.neutral(model))
+        data_red = model_red.createData()
+        
+        if model_red.nv != 7:
+            raise RuntimeError(f"Expected 7 DOF, got {model_red.nv}")
+        
+        self._pin_model = model_red
+        self._pin_data = data_red
+        
+        print(f"✓ Pinocchio model ready: {model_red.nv} DOF")
+        
+        # Funzione per calcolare M e h
+        def compute_M_h(q, qd):
+            """
+            Compute mass matrix M(q) and bias forces h(q,qd).
+            Used for linear approximation: tau ≈ M*qdd + h
+            """
+            q_np = np.array(q).flatten()
+            qd_np = np.array(qd).flatten()
+            
+            # Compute M(q) usando CRBA
+            M = pin.crba(self._pin_model, self._pin_data, q_np)
+            
+            # Compute h(q,qd) = C(q,qd)*qd + g(q) usando RNEA con qdd=0
+            h = pin.rnea(self._pin_model, self._pin_data, q_np, qd_np, np.zeros(7))
+            
+            return M, h
+        
+        self.compute_M_h = compute_M_h
+        
+        print("✓ Linear torque approximation ready\n")
+        
+        return None
