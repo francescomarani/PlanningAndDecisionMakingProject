@@ -84,6 +84,22 @@ def run_albert(n_steps=1000, render=False, goal=True, obstacles=True):
         p.getJointState(robot._robot, joint_idx)
     # ee_target = np.asarray(arm_target).reshape(3)
     
+        
+    # 3. Get joint limits
+    lower_limits = []
+    upper_limits = []
+    joint_ranges = []
+    rest_poses = []
+    
+    for jid in arm_pb_idxs:
+        info = p.getJointInfo(env._robots[0]._robot, jid)
+        lo = info[8]
+        hi = info[9]
+        
+        lower_limits.append(lo)
+        upper_limits.append(hi)
+        joint_ranges.append(hi - lo)
+        print(f"Joint {jid} limits: [{lo}, {hi}]")
     
     history = []
     for _ in range(n_steps):

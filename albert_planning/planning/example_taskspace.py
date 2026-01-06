@@ -13,7 +13,7 @@ import numpy as np
 import pybullet as p
 from urdfenvs.robots.generic_urdf.generic_diff_drive_robot import GenericDiffDriveRobot
 from bar_env import BarEnvironment
-from simulation import AlbertSimulation
+from planning.simulation import AlbertSimulation
 from plotting_3d import compute_ik_pybullet, plot_arm_results_3d
 
 
