@@ -39,7 +39,7 @@ class BarEnvironment(UrdfEnv):
         chair_urdf_prefix: str = "urdfenvs/chair/chair_table",
         table_urdf_prefix: str = "urdfenvs/round_table/round_table",
         auto_setup_scene: bool = True,
-        furniture_as_obstacles: bool = False  # NEW: Add furniture as MPC obstacles
+        furniture_as_obstacles: bool = True  # NEW: Add furniture as MPC obstacles
     ) -> None:
         """
         Initialize Bar Environment.
@@ -78,12 +78,23 @@ class BarEnvironment(UrdfEnv):
             num_sub_steps=num_sub_steps,
             observation_checking=observation_checking
         )
-        
+
         # Store URDF paths
         self.bar_cabinet_urdf = bar_cabinet_urdf
         self.barstool_urdf = barstool_urdf
         self.chair_urdf_prefix = chair_urdf_prefix
         self.table_urdf_prefix = table_urdf_prefix
+        
+        from pathlib import Path
+
+        THIS_FILE = Path(__file__).resolve()
+        PROJECT_ROOT = THIS_FILE.parents[1]  # planning/ -> albert_planning/ (1 livello sopra)
+
+        self.barstool_urdf = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
+        self.bar_cabinet_urdf = str((PROJECT_ROOT / "urdfenvs/bar_cabinet/bar_cabinet.urdf").resolve())
+        self.chair_urdf_prefix = str((PROJECT_ROOT / "urdfenvs/chair/chair_table").resolve())
+        self.table_urdf_prefix = str((PROJECT_ROOT / "urdfenvs/round_table/round_table").resolve())
+
         self.furniture_as_obstacles = furniture_as_obstacles
         
         # Counters for unique URDFs
