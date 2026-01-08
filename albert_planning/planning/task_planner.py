@@ -86,7 +86,7 @@ class MobileManipulationTask:
         return np.array(state[0])
                 
     def compute_base_goal_from_target(self, target_pos: np.ndarray, 
-                                     approach_dist: float = 0.6) -> np.ndarray:
+                                     approach_dist: float = 0.3) -> np.ndarray:
         """
         Compute base goal position to reach target with arm.
         
@@ -503,7 +503,7 @@ class MobileManipulationTask:
         print("\n" + "="*70)
         print("MOBILE MANIPULATION TASK")
         print("="*70)
-        
+        """
         # Phase 1: Base motion
         base_goal = self.compute_base_goal_from_target(target_pos, approach_dist)
         success = self.execute_base_motion(base_goal, path=global_path)
@@ -515,7 +515,7 @@ class MobileManipulationTask:
         # Smooth transition
         if smooth_transition:
             self.execute_smooth_transition(delay_steps=20)
-        
+        """
         # Phase 2: Arm motion
         success = self.execute_arm_motion(target_pos, q_path=arm_path)
         
