@@ -84,40 +84,6 @@ class MobileManipulationTask:
         """Get end-effector position [x, y, z]."""
         state = p.getLinkState(self.robot._robot, self.ee_link_idx)
         return np.array(state[0])
-    
-    def _set_control_mode(self, mode: str):
-        """Switch control mode for robot joints."""
-        if mode == 'velocity':
-            # Base motion: all joints in velocity control
-            for idx in range(self.robot.n()):
-                joint_id = self.robot._robot_joints[idx]
-                p.setJointMotorControl2(
-                    bodyUniqueId=self.robot._robot,
-                    jointIndex=joint_id,
-                    controlMode=p.VELOCITY_CONTROL,
-                    force=0
-                )
-        
-        elif mode == 'acceleration':
-            # Lock base (velocity=0 with high force)
-            for idx in [0, 1]:  # Base joints
-                p.setJointMotorControl2(
-                    bodyUniqueId=self.robot._robot,
-                    jointIndex=idx,
-                    controlMode=p.VELOCITY_CONTROL,
-                    targetVelocity=0.0,
-                    force=1000.0  # Lock position
-                )
-            
-            # Arm joints: acceleration control)
-            for idx in self.arm_indices:
-                joint_id = self.robot._robot_joints[idx]
-                p.setJointMotorControl2(
-                    bodyUniqueId=self.robot._robot,
-                    jointIndex=joint_id,
-                    controlMode=p.ACCELERATION_CONTROL,
-                    force=0
-                )
                 
     def compute_base_goal_from_target(self, target_pos: np.ndarray, 
                                      approach_dist: float = 0.6) -> np.ndarray:
@@ -162,7 +128,6 @@ class MobileManipulationTask:
         print(f"\n=== BASE MOTION ===")
         print(f"Goal: {goal_pos}")
         
-        # self._set_control_mode(mode='velocity')
         self.robot.mode = 'vel'
         
         if path is not None:
@@ -176,10 +141,10 @@ class MobileManipulationTask:
                 smooth_points = self.config.get('smooth_points', 100)
                 
                 # Shortcut
-                path = shortcut_path(path, self.base_planner, max_iterations=50)
+                # path = shortcut_path(path, self.base_planner, max_iterations=50)
                 
                 # Smooth
-                path = smooth_path(path, num_points=smooth_points)
+                #path = smooth_path(path, num_points=smooth_points)
                 
                 print(f"Tracking processed path: {len(path)} waypoints")
             else:
@@ -198,9 +163,12 @@ class MobileManipulationTask:
             x_current = self.get_base_position()
             
             if mode == "tracking" and path is not None:
+                # print("PATH SAMPLES", path)
                 # Waypoint tracking logic
                 if path_idx < len(path):
                     target_pt = path[path_idx]
+                    print("TARGET POINT:", target_pt)
+                    print("CURRENT POSITION:", x_current)
                     dist_to_waypoint = np.linalg.norm(x_current[:2] - np.array(target_pt))
                     
                     # Switch to next waypoint if close enough
@@ -292,7 +260,6 @@ class MobileManipulationTask:
         print(f"\n=== ARM MOTION ===")
         print(f"Target EE: {target_ee_pos}")
         
-        #self._set_control_mode('acceleration')
         self.robot.mode = 'acc'
         self.phase = "arm_moving"
         
