@@ -337,7 +337,7 @@ class ArmMPC:
             "ipopt.tol": 1e-3,
             "ipopt.acceptable_tol": 1e-2,
             "ipopt.acceptable_iter": 10,
-            "ipopt.max_iter": 30,
+            "ipopt.max_iter": 1000,
         }
         opti.solver("ipopt", opts)
         

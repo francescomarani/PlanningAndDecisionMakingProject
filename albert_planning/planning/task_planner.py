@@ -448,15 +448,15 @@ class MobileManipulationTask:
             q_solution = np.array(q_solution)
             
             # 4. Verify solution
-            for i, (jid, q) in enumerate(zip(arm_joints, q_solution)):
-                p.resetJointState(robot_id, jid, q)
-            
-            link_state = p.getLinkState(robot_id, ee_link_idx)
-            ee_achieved = np.array(link_state[0])
-            error = np.linalg.norm(ee_achieved - target_ee_pos)
-            
-            if error > 0.05:  # 5cm tolerance
-                print(f"⚠ IK solution inaccurate (error: {error*1000:.1f}mm)")
+            # for i, (jid, q) in enumerate(zip(arm_joints, q_solution)):
+            #     p.resetJointState(robot_id, jid, q)
+            # 
+            # link_state = p.getLinkState(robot_id, ee_link_idx)
+            # ee_achieved = np.array(link_state[0])
+            # error = np.linalg.norm(ee_achieved - target_ee_pos)
+            # 
+            # if error > 0.05:  # 5cm tolerance
+            #     print(f"⚠ IK solution inaccurate (error: {error*1000:.1f}mm)")
             
             return q_solution
             
