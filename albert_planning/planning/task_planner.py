@@ -129,7 +129,7 @@ class MobileManipulationTask:
         print(f"\n=== BASE MOTION ===")
         print(f"Goal: {goal_pos}")
         
-        self.robot._mode = ControlMode.acceleration
+        self.robot._mode = ControlMode.velocity
         
         if path is not None:
             print(f"Raw path: {len(path)} waypoints")

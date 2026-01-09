@@ -138,11 +138,13 @@ class PRMPlanner(BasePlanner):
                     self.graph[j].append(idx)
         
         # A* search
-        queue = [(0, start_idx, [])]
+        # Queue: (f_score, node, path, g_score)
+        queue = [(0, start_idx, [], 0)]
         visited = set()
         
         while queue:
-            cost, curr, path = heapq.heappop(queue)
+            # Extract f_score and g_score
+            f_score, curr, path, g_score = heapq.heappop(queue)
             if curr in visited:
                 continue
             visited.add(curr)
@@ -153,9 +155,13 @@ class PRMPlanner(BasePlanner):
             
             for neighbor in self.graph.get(curr, []):
                 if neighbor not in visited:
-                    dist = np.linalg.norm(np.array(self.samples[curr]) - np.array(self.samples[neighbor]))
+                    edge_cost = np.linalg.norm(np.array(self.samples[curr]) - np.array(self.samples[neighbor]))
+                    # A*: g_score = actual cost from start
+                    new_g_score = g_score + edge_cost
                     heuristic = np.linalg.norm(np.array(self.samples[neighbor]) - np.array(goal))
-                    heapq.heappush(queue, (cost + dist + heuristic, neighbor, path))
+                    new_f_score = new_g_score + heuristic
+                    # Push (f_score, node, path, g_score)
+                    heapq.heappush(queue, (new_f_score, neighbor, path, new_g_score))
         
         return []
 
