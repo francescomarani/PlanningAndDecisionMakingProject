@@ -51,9 +51,9 @@ Examples:
     parser.add_argument('--initial_y', type=float, default=0.0, help='Starting Y position [m]')
     parser.add_argument('--initial_z', type=float, default=0.15, help='Starting Y position [m]')
     parser.add_argument('--initial_theta', type=float, default=2.0, help='Starting orientation [rad]')
-    parser.add_argument('--target_x', type=float, default=-0.3, help='Target X position [m]')
-    parser.add_argument('--target_y', type=float, default=-0.4, help='Target Y position [m]')
-    parser.add_argument('--target_z', type=float, default=0.3, help='Target Z position [m]')
+    parser.add_argument('--target_x', type=float, default=-2.0, help='Target X position [m]')
+    parser.add_argument('--target_y', type=float, default=-8.0, help='Target Y position [m]')
+    parser.add_argument('--target_z', type=float, default=1.0, help='Target Z position [m]')
     parser.add_argument('--approach_dist', type=float, default=0.6, 
                        help='Base distance from target [m]')
     
@@ -84,7 +84,7 @@ Examples:
     
     # Arm MPC
     parser.add_argument('--arm_horizon', type=int, default=20, help='Arm MPC horizon')
-    parser.add_argument('--arm_max_iter', type=int, default=500, help='Arm MPC max iterations')
+    parser.add_argument('--arm_max_iter', type=int, default=10, help='Arm MPC max iterations')
     parser.add_argument('--arm_wq', type=float, default=50.0, help='Arm position weight')
     parser.add_argument('--arm_wv', type=float, default=5.0, help='Arm velocity weight')
     parser.add_argument('--arm_wa', type=float, default=0.5, help='Arm acceleration weight')

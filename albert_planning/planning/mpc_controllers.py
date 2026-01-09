@@ -240,7 +240,6 @@ class BaseMPC:
 
 class ArmMPC:
     """MPC for manipulator arm with trajectory tracking."""
-    
     def __init__(self, model, N, q_target=None, w_q=50.0, w_v=5.0, w_a=0.5,
                  w_final=None, max_iter=50, warm_start=True, use_torque_constraints=True):
         self.model = model
@@ -310,10 +309,11 @@ class ArmMPC:
             # Constraints
             opti.subject_to(opti.bounded(self.q_min - slack, qk, self.q_max + slack))
             opti.subject_to(opti.bounded(self.qd_min - slack, qdk, self.qd_max + slack))
+            opti.subject_to(opti.bounded(self.u_min, uk, self.u_max))
             opti.subject_to(X[k + 1] == X[k] + self.dt * self.model.f(X[k], uk))
             
             # Torque constraints
-            if self.use_torque_constraints:
+            if self.use_torque_constraints and False:
                 tau_approx = cs.mtimes(p_M, uk) + p_h
                 tau_slack = 2.0
                 opti.subject_to(opti.bounded(
@@ -362,13 +362,10 @@ class ArmMPC:
                 self.opti.set_value(self.p_q_ref[k], self.q_target)
         
         # Update M and h for torque constraints
-        if self.use_torque_constraints:
+        if self.use_torque_constraints and False:
             M, h = self.model.compute_M_h(q0, qd0)
             self.opti.set_value(self.p_M, M)
             self.opti.set_value(self.p_h, h)
-        else:
-            self.opti.set_value(self.p_M, np.eye(self.n))
-            self.opti.set_value(self.p_h, np.zeros(self.n))
         
         try:
             self.opti.set_value(self.p_x_init, np.concatenate([q0, qd0]))

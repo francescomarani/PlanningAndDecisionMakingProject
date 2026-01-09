@@ -63,13 +63,19 @@ class ManipulatorDynamics:
         self.qd_min, self.qd_max = self._extract_limits("_limit_vel_j", offset=1, default=2.0)
         self.tau_min, self.tau_max = self._extract_limits("_limit_tor_j", offset=0, default=50.0)
         
+        # Aggiungi questo print in dynamics.py dopo _extract_limits():
+        print(f"Joint limits:")
+        print(f"  q:   [{self.q_min}, {self.q_max}]")
+        print(f"  qd:  [{self.qd_min}, {self.qd_max}]")
+        print(f"  tau: [{self.tau_min}, {self.tau_max}]")
+        
         try:
             acc = robot._limit_acc_j
             self.u_min = np.array([acc[0, idx] for idx in arm_indices])
             self.u_max = np.array([acc[1, idx] for idx in arm_indices])
         except:
-            self.u_min = -np.ones(self.n) * 10.0
-            self.u_max = np.ones(self.n) * 10.0
+            self.u_min = -np.ones(self.n) * 20.0
+            self.u_max = np.ones(self.n) * 20.0
         
         # CasADi double integrator
         q = cs.SX.sym("q", self.n)

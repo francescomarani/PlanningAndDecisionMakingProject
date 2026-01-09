@@ -6,6 +6,7 @@ import numpy as np
 import pybullet as p
 from typing import Optional, Tuple, Dict, List
 from tqdm import tqdm
+from urdfenvs.urdf_common.generic_robot import ControlMode
 
 
 class MobileManipulationTask:
@@ -112,7 +113,7 @@ class MobileManipulationTask:
         return np.array([base_pos[0], base_pos[1], theta])
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                           tolerance: float = 1.0, path: Optional[List] = None) -> bool:
+                           tolerance: float = 0.2, path: Optional[List] = None) -> bool:
         """
         Execute base motion to goal.
         
@@ -128,7 +129,7 @@ class MobileManipulationTask:
         print(f"\n=== BASE MOTION ===")
         print(f"Goal: {goal_pos}")
         
-        self.robot.mode = 'vel'
+        self.robot._mode = ControlMode.acceleration
         
         if path is not None:
             print(f"Raw path: {len(path)} waypoints")
@@ -144,9 +145,12 @@ class MobileManipulationTask:
                 # path = shortcut_path(path, self.base_planner, max_iterations=50)
                 
                 # Smooth
-                #path = smooth_path(path, num_points=smooth_points)
+                path = smooth_path(path, num_points=smooth_points)
                 
                 print(f"Tracking processed path: {len(path)} waypoints")
+                print(f"\n🗺️  Path from global planner:")
+                for i, pt in enumerate(path[:]):  # Prime 10
+                    print(f"  Waypoint {i}: ({pt[0]:.3f}, {pt[1]:.3f})")
             else:
                 print(f"Tracking path without processing: {len(path)} waypoints")
             
@@ -167,8 +171,8 @@ class MobileManipulationTask:
                 # Waypoint tracking logic
                 if path_idx < len(path):
                     target_pt = path[path_idx]
-                    print("TARGET POINT:", target_pt)
-                    print("CURRENT POSITION:", x_current)
+                    #print("TARGET POINT:", target_pt)
+                    #print("CURRENT POSITION:", x_current)
                     dist_to_waypoint = np.linalg.norm(x_current[:2] - np.array(target_pt))
                     
                     # Switch to next waypoint if close enough
@@ -197,7 +201,7 @@ class MobileManipulationTask:
             
             # Check convergence
             distance = np.linalg.norm(x_current[:2] - goal_pos[:2])
-            print("end effector position:", self.get_ee_pose())
+            print(f"  Step {t}: position = ({x_current[0]:.3f}, {x_current[1]:.3f}), distance to goal = {distance:.3f}m")
             if distance < tolerance:
                 print(f"✓ Base goal reached at step {t}")
                 print(f"  Final position: ({x_current[0]:.3f}, {x_current[1]:.3f})")
@@ -229,8 +233,10 @@ class MobileManipulationTask:
         # Fill reference from path
         for k in range(N + 1):
             path_idx = min(current_idx + k, len(path) - 1)
+            # print("FILLING REF WINDOW: path_idx:", path_idx)
             ref_window[0, k] = path[path_idx][0]  # x
             ref_window[1, k] = path[path_idx][1]  # y
+            # print("REF WINDOW:", ref_window)
             
             # Compute orientation toward next waypoint
             if path_idx < len(path) - 1:
@@ -260,7 +266,7 @@ class MobileManipulationTask:
         print(f"\n=== ARM MOTION ===")
         print(f"Target EE: {target_ee_pos}")
         
-        self.robot.mode = 'acc'
+        self.robot._mode = ControlMode.acceleration
         self.phase = "arm_moving"
         
         # Compute target joint configuration via IK
@@ -302,7 +308,7 @@ class MobileManipulationTask:
                 smooth_points = self.config.get('smooth_points', 100)
                 
                 # Shortcut
-                q_path = shortcut_arm_path(q_path, self.arm_planner, max_iterations=50)
+                # q_path = shortcut_arm_path(q_path, self.arm_planner, max_iterations=50)
                 
                 # Smooth
                 q_path = smooth_arm_path(q_path, num_points=smooth_points)
@@ -318,6 +324,7 @@ class MobileManipulationTask:
             mode = "planning"
         
         for t in tqdm(range(max_steps), desc="Arm motion"):
+            print("ROBOT MODE", self.robot._mode)
             q_current, qd_current = self.get_arm_state()
             print("joint config:", q_current)
             ee_current = self.get_ee_pose()
@@ -354,7 +361,7 @@ class MobileManipulationTask:
             ee_current = self.get_ee_pose()
             print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
             ee_error = np.linalg.norm(ee_current - target_ee_pos)
-            
+
             if ee_error < tolerance:
                 print(f"✓ Arm target reached at step {t}")
                 print(f"  Final EE position: {ee_current}")
@@ -503,7 +510,7 @@ class MobileManipulationTask:
         print("\n" + "="*70)
         print("MOBILE MANIPULATION TASK")
         print("="*70)
-        """
+        
         # Phase 1: Base motion
         base_goal = self.compute_base_goal_from_target(target_pos, approach_dist)
         success = self.execute_base_motion(base_goal, path=global_path)
@@ -515,7 +522,7 @@ class MobileManipulationTask:
         # Smooth transition
         if smooth_transition:
             self.execute_smooth_transition(delay_steps=20)
-        """
+        
         # Phase 2: Arm motion
         success = self.execute_arm_motion(target_pos, q_path=arm_path)
         
