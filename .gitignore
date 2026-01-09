@@ -15,6 +15,10 @@ albert_planning/urdfenvs/robots/__pycache__/
 # Virtual environments
 venv/
 albert_planning/venv/
+# Virtual environments (correct)
+.venv/
+**/.venv/
+
 
 # Egg info
 *.egg-info/
