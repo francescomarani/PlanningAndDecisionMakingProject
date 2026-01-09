@@ -324,7 +324,6 @@ class MobileManipulationTask:
             mode = "planning"
         
         for t in tqdm(range(max_steps), desc="Arm motion"):
-            print("ROBOT MODE", self.robot._mode)
             q_current, qd_current = self.get_arm_state()
             print("joint config:", q_current)
             ee_current = self.get_ee_pose()

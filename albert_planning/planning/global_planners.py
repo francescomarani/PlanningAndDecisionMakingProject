@@ -34,7 +34,6 @@ class BasePlanner:
             for body_id, _ in overlaps:
                 # Skip robot itself!
                 if body_id == self.robot_id:
-                    print(" Skipping robot itself in collision check")
                     continue
                 
                 body_name = p.getBodyInfo(body_id)[1].decode('utf-8')

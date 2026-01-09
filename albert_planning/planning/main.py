@@ -52,7 +52,7 @@ Examples:
     parser.add_argument('--initial_z', type=float, default=0.15, help='Starting Y position [m]')
     parser.add_argument('--initial_theta', type=float, default=2.0, help='Starting orientation [rad]')
     parser.add_argument('--target_x', type=float, default=-2.0, help='Target X position [m]')
-    parser.add_argument('--target_y', type=float, default=-8.0, help='Target Y position [m]')
+    parser.add_argument('--target_y', type=float, default=-4.0, help='Target Y position [m]')
     parser.add_argument('--target_z', type=float, default=1.0, help='Target Z position [m]')
     parser.add_argument('--approach_dist', type=float, default=0.6, 
                        help='Base distance from target [m]')
@@ -212,6 +212,7 @@ def setup_base_controller(args, env, robot, task):
     # Compute goal from target
     target_pos = np.array([args.target_x, args.target_y, args.target_z])
     base_goal = task.compute_base_goal_from_target(target_pos, args.approach_dist)
+    print(f"\nBase goal position: ({base_goal[0]:.2f}, {base_goal[1]:.2f}, {base_goal[2]:.2f})")
     
     robot_id = env._robots[0]._robot
     
