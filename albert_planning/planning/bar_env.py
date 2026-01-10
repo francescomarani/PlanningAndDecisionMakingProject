@@ -37,6 +37,7 @@ class BarEnvironment(UrdfEnv):
         # Bar-specific parameters
         bar_cabinet_urdf: str = "urdfenvs/bar_cabinet/bar_cabinet.urdf",
         barstool_urdf: str = "urdfenvs/barstool/barstool.urdf",
+        bottle_urdf: str = "urdfenvs/bottle/bottle.urdf",
         chair_urdf_prefix: str = "urdfenvs/chair/chair_table",
         table_urdf_prefix: str = "urdfenvs/round_table/round_table",
         auto_setup_scene: bool = True,
@@ -61,6 +62,8 @@ class BarEnvironment(UrdfEnv):
             Path to bar cabinet URDF file
         barstool_urdf : str
             Path to barstool URDF file
+        bottle_urdf : str
+            Path to bottle URDF file
         chair_urdf_prefix : str
             Prefix for chair URDF files (will append _{counter}.urdf)
         table_urdf_prefix : str
@@ -79,18 +82,14 @@ class BarEnvironment(UrdfEnv):
             num_sub_steps=num_sub_steps,
             observation_checking=observation_checking
         )
-
+        
         # Store URDF paths
-        from pathlib import Path
-
-        THIS_FILE = Path(__file__).resolve()
-        PROJECT_ROOT = THIS_FILE.parents[1]  # planning/ -> albert_planning/ (1 livello sopra)
-
-        self.barstool_urdf = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
-        self.bar_cabinet_urdf = str((PROJECT_ROOT / "urdfenvs/bar_cabinet/bar_cabinet.urdf").resolve())
-        self.chair_urdf_prefix = str((PROJECT_ROOT / "urdfenvs/chair/chair_table").resolve())
-        self.table_urdf_prefix = str((PROJECT_ROOT / "urdfenvs/round_table/round_table").resolve())
-
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.bar_cabinet_urdf = os.path.join(base_dir, bar_cabinet_urdf)
+        self.barstool_urdf = os.path.join(base_dir, barstool_urdf)
+        self.bottle_urdf = os.path.join(base_dir, bottle_urdf)
+        self.chair_urdf_prefix = os.path.join(base_dir, chair_urdf_prefix)
+        self.table_urdf_prefix = os.path.join(base_dir, table_urdf_prefix)
         self.furniture_as_obstacles = furniture_as_obstacles
         
         # Counters for unique URDFs
@@ -102,7 +101,8 @@ class BarEnvironment(UrdfEnv):
             'barstools': [],
             'cabinets': [],
             'tables': [],
-            'chairs': []
+            'chairs': [],
+            'bottles': [],
         }
         
         # Setup scene if requested
@@ -221,7 +221,17 @@ class BarEnvironment(UrdfEnv):
             self.add_obstacle(obstacle)
         
         print(f"✓ Added {len(obstacles)} structural obstacles (walls + bar)")
-    
+
+    def _get_table_configs(self) -> List[dict]:
+        """Shared table and chair layout config for visuals and MPC obstacles."""
+        return [
+            {'pos': [-2.0, 1.0, 0.0], 'skip_chairs': [0, 1, 2, 3]},
+            {'pos': [-2.0, -3.0, 0.0], 'skip_chairs': []},
+            {'pos': [-2.0, 6.0, 0.0], 'skip_chairs': []},
+            {'pos': [3.0, 7.0, 0.0], 'skip_chairs': []},
+            {'pos': [3.0, -5.0, 0.0], 'skip_chairs': []}
+        ]
+
     def _add_furniture_obstacles(self) -> None:
         """
         Add simplified furniture as box obstacles for MPC collision avoidance.
@@ -254,15 +264,9 @@ class BarEnvironment(UrdfEnv):
             )
         
         # === TABLES (as cylinders for round tables) ===
-        table_positions = [
-            [-2.0, 1.0, 0.0],
-            [-2.0, -3.0, 0.0],
-            [-2.0, 6.0, 0.0],
-            [3.0, 7.0, 0.0],
-            [3.0, -5.0, 0.0]
-        ]
-        
-        for i, pos in enumerate(table_positions):
+        table_configs = self._get_table_configs()
+        for i, config in enumerate(table_configs):
+            pos = config['pos']
             # Use cylinder for round tables (more accurate)
             table_dict = {
                 'type': 'cylinder',
@@ -289,8 +293,12 @@ class BarEnvironment(UrdfEnv):
         ]
         
         chair_counter = 0
-        for table_idx, table_pos in enumerate(table_positions):
+        for table_idx, config in enumerate(table_configs):
+            table_pos = config['pos']
+            skip_chairs = config.get('skip_chairs', [])
             for chair_idx, (offset, angle) in enumerate(chair_configs):
+                if chair_idx in skip_chairs:
+                    continue
                 chair_dict = {
                     'type': 'box',
                     'geometry': {
@@ -334,7 +342,7 @@ class BarEnvironment(UrdfEnv):
         
         print(f"✓ Added {len(furniture_obstacles)} furniture obstacles for MPC")
         print(f"  - {len(barstool_positions)} barstools")
-        print(f"  - {len(table_positions)} tables")
+        print(f"  - {len(table_configs)} tables")
         print(f"  - {chair_counter} chairs")
         print(f"  - {len(cabinet_positions)} cabinets")
     
@@ -347,6 +355,7 @@ class BarEnvironment(UrdfEnv):
         self._load_barstools()
         self._load_cabinets()
         self._load_table_groups()
+        self._load_bottles()
     
     def _load_barstools(self) -> None:
         """Load barstools along the bar counter."""
@@ -387,14 +396,7 @@ class BarEnvironment(UrdfEnv):
         Load all table groups with surrounding chairs.
         Each table has up to 4 chairs (top, bottom, left, right).
         """
-        # Define all table positions in the bar
-        table_configs = [
-            {'pos': [-2.0, 1.0, 0.0], 'skip_chairs': []},
-            {'pos': [-2.0, -3.0, 0.0], 'skip_chairs': []},
-            {'pos': [-2.0, 6.0, 0.0], 'skip_chairs': []},
-            {'pos': [3.0, 7.0, 0.0], 'skip_chairs': []},
-            {'pos': [3.0, -5.0, 0.0], 'skip_chairs': []}
-        ]
+        table_configs = self._get_table_configs()
         
         for config in table_configs:
             self._load_table_group(**config)
@@ -456,7 +458,36 @@ class BarEnvironment(UrdfEnv):
         
         except Exception as e:
             print(f"✗ Error loading table group at {pos}: {e}")
+
+    def _load_bottles(self) -> None:
+        """Load bottles on top of a table."""
+        try:
+            # Place on top of the table at [-2.0, 1.0, 0.0]
+            bottle_pos = [-1.55, 1.0, 0.75]
+            bottle_id = p.loadURDF(
+                self.bottle_urdf,
+                bottle_pos,
+                p.getQuaternionFromEuler([0, 0, 0]),
+                useFixedBase=False,
+            )
+            self.furniture_bodies['bottles'].append(bottle_id)
+            self._disable_body_collisions_with_obstacles(bottle_id)
+            print("✓ Loaded 1 bottle")
+        except Exception as e:
+            print(f"✗ Error loading bottle: {e}")
     
+    def _disable_body_collisions_with_obstacles(self, body_id: int) -> None:
+        """Disable collisions between a body and all tracked obstacles."""
+        obstacles = self.get_obstacles()
+        if not obstacles:
+            return
+
+        num_joints = p.getNumJoints(body_id)
+        body_links = [-1] + list(range(num_joints))
+        for obst_id in obstacles.keys():
+            for link_idx in body_links:
+                p.setCollisionFilterPair(body_id, obst_id, link_idx, -1, 0)
+
     def clear_furniture(self) -> None:
         """
         Remove all furniture from the scene.
