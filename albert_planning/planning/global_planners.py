@@ -308,25 +308,70 @@ class RRTPlanner(BasePlanner):
 
 
 class RRTStarPlanner(BasePlanner):
-    """RRT* planner with asymptotic optimality for 2D base motion."""
+    """RRT* planner with asymptotic optimality for 2D base motion.
+
+    Uses OptimalNode inner class for proper cost propagation during rewiring,
+    based on pybullet_planning implementation.
+    """
+
+    class OptimalNode:
+        """Node class for RRT* with cost tracking and rewiring support."""
+
+        def __init__(self, config, parent=None, cost=0.0):
+            self.config = config
+            self.parent = parent
+            self.children = set()
+            self.cost = cost
+            if parent is not None:
+                self.parent.children.add(self)
+
+        def rewire(self, new_parent, new_cost):
+            """Change parent and update costs recursively."""
+            if self.parent is not None:
+                self.parent.children.discard(self)
+            self.parent = new_parent
+            self.parent.children.add(self)
+            self.cost = new_cost
+            self._update_children_costs()
+
+        def _update_children_costs(self):
+            """Recursively update costs of all descendants."""
+            for child in self.children:
+                edge_cost = np.linalg.norm(
+                    np.array(child.config) - np.array(self.config))
+                child.cost = self.cost + edge_cost
+                child._update_children_costs()
+
+        def retrace(self) -> List[Tuple]:
+            """Reconstruct path from start to this node."""
+            path = []
+            node = self
+            while node is not None:
+                path.append(node.config)
+                node = node.parent
+            return path[::-1]
 
     def __init__(self, bounds, robot_radius=0.35, step_size=0.1, robot_id=None):
         super().__init__(bounds, robot_radius, step_size, robot_id)
-        self.tree = []      # List of (x, y) configurations
-        self.parents = {}   # parents[i] = index of parent node
-        self.costs = {}     # costs[i] = cost from start to node i
+        self.nodes = []
 
-    def nearest(self, pos: Tuple[float, float]) -> int:
-        """Find index of nearest node in tree."""
-        dists = [np.linalg.norm(np.array(pos) - np.array(node)) for node in self.tree]
-        return int(np.argmin(dists))
+    def nearest(self, pos: Tuple[float, float]) -> 'RRTStarPlanner.OptimalNode':
+        """Find nearest node to position."""
+        best_node = None
+        best_dist = float('inf')
+        for node in self.nodes:
+            dist = np.linalg.norm(np.array(pos) - np.array(node.config))
+            if dist < best_dist:
+                best_dist = dist
+                best_node = node
+        return best_node
 
-    def near(self, pos: Tuple[float, float], radius: float) -> List[int]:
-        """Find all nodes within radius of pos."""
+    def near(self, pos: Tuple[float, float], radius: float) -> List['RRTStarPlanner.OptimalNode']:
+        """Find all nodes within radius."""
         neighbors = []
-        for i, node in enumerate(self.tree):
-            if np.linalg.norm(np.array(pos) - np.array(node)) < radius:
-                neighbors.append(i)
+        for node in self.nodes:
+            if np.linalg.norm(np.array(pos) - np.array(node.config)) < radius:
+                neighbors.append(node)
         return neighbors
 
     def steer(self, p_from: Tuple, p_to: Tuple) -> Tuple[float, float]:
@@ -340,31 +385,16 @@ class RRTStarPlanner(BasePlanner):
         return (float(new_pos[0]), float(new_pos[1]))
 
     def get_radius(self, n: int) -> float:
-        """
-        Compute near radius for RRT*.
-        Uses the formula: r = min(gamma * (log(n)/n)^(1/d), step_size)
-        where d=2 for 2D space.
-        """
+        """Compute near radius for RRT*."""
         if n < 2:
             return self.step_size * 5
-        gamma = 1.5  # Tuning parameter
+        gamma = 1.5
         radius = gamma * np.sqrt(np.log(n) / n)
         return min(radius * 2, self.step_size * 5)
 
     def find_path(self, start: Tuple, goal: Tuple,
                   max_iter: int = 2000, goal_bias: float = 0.1) -> List[Tuple]:
-        """
-        Find path from start to goal using RRT*.
-
-        Args:
-            start: Start position (x, y)
-            goal: Goal position (x, y)
-            max_iter: Maximum iterations
-            goal_bias: Probability of sampling goal directly
-
-        Returns:
-            List of (x, y) waypoints or empty list if no path found
-        """
+        """Find optimal path using RRT*."""
         if not self.is_free(start):
             print("RRT*: Start position is obstructed!")
             return []
@@ -374,17 +404,17 @@ class RRTStarPlanner(BasePlanner):
 
         print(f"RRT*: Planning with max_iter={max_iter}, goal_bias={goal_bias}...")
 
-        # Initialize tree with start
-        self.tree = [start]
-        self.parents = {0: None}
-        self.costs = {0: 0.0}
+        # Initialize with start node
+        start_node = self.OptimalNode(start, parent=None, cost=0.0)
+        self.nodes = [start_node]
 
-        best_goal_idx = None
-        best_goal_cost = float('inf')
+        goal_node = None  # Best node that reaches the goal
+        EPSILON = self.step_size * 2  # Tolerance for goal reach
 
         for it in range(max_iter):
-            # Sample: with goal_bias probability, sample goal directly
-            if random.random() < goal_bias:
+            # Sample (with goal bias)
+            do_goal = (goal_node is None) and (random.random() < goal_bias)
+            if do_goal:
                 q_rand = goal
             else:
                 try:
@@ -392,86 +422,71 @@ class RRTStarPlanner(BasePlanner):
                 except RuntimeError:
                     continue
 
-            # Find nearest node
-            nearest_idx = self.nearest(q_rand)
-            q_near = self.tree[nearest_idx]
+            # Find nearest and steer
+            nearest_node = self.nearest(q_rand)
+            q_new = self.steer(nearest_node.config, q_rand)
 
-            # Steer toward sample
-            q_new = self.steer(q_near, q_rand)
-
-            # Check if new position is free
+            # Check collision
             if not self.is_free(q_new):
                 continue
-
-            # Find neighbors within radius
-            radius = self.get_radius(len(self.tree))
-            neighbors = self.near(q_new, radius)
-
-            # Find best parent among neighbors (minimum cost)
-            best_parent = nearest_idx
-            best_cost = self.costs[nearest_idx] + np.linalg.norm(
-                np.array(q_new) - np.array(q_near))
-
-            for neighbor_idx in neighbors:
-                neighbor = self.tree[neighbor_idx]
-                edge_cost = np.linalg.norm(np.array(q_new) - np.array(neighbor))
-                candidate_cost = self.costs[neighbor_idx] + edge_cost
-
-                if candidate_cost < best_cost:
-                    if self.check_edge(neighbor, q_new):
-                        best_parent = neighbor_idx
-                        best_cost = candidate_cost
-
-            # Check edge to best parent
-            if not self.check_edge(self.tree[best_parent], q_new):
+            if not self.check_edge(nearest_node.config, q_new):
                 continue
 
-            # Add new node to tree
-            new_idx = len(self.tree)
-            self.tree.append(q_new)
-            self.parents[new_idx] = best_parent
-            self.costs[new_idx] = best_cost
+            # Compute cost via nearest
+            edge_cost = np.linalg.norm(np.array(q_new) - np.array(nearest_node.config))
+            new_cost = nearest_node.cost + edge_cost
 
-            # Rewire: check if new node provides better path to neighbors
-            for neighbor_idx in neighbors:
-                if neighbor_idx == best_parent:
+            # Find neighbors for rewiring
+            radius = self.get_radius(len(self.nodes))
+            neighbors = self.near(q_new, radius)
+
+            # Find best parent among neighbors
+            best_parent = nearest_node
+            best_cost = new_cost
+
+            for neighbor in neighbors:
+                edge_cost = np.linalg.norm(np.array(q_new) - np.array(neighbor.config))
+                candidate_cost = neighbor.cost + edge_cost
+                if candidate_cost < best_cost:
+                    if self.check_edge(neighbor.config, q_new):
+                        best_parent = neighbor
+                        best_cost = candidate_cost
+
+            # Create new node
+            new_node = self.OptimalNode(q_new, parent=best_parent, cost=best_cost)
+            self.nodes.append(new_node)
+
+            # Rewire neighbors through new node if beneficial
+            for neighbor in neighbors:
+                if neighbor is best_parent or neighbor is start_node:
                     continue
+                edge_cost = np.linalg.norm(np.array(neighbor.config) - np.array(q_new))
+                candidate_cost = new_node.cost + edge_cost
+                if candidate_cost < neighbor.cost:
+                    if self.check_edge(q_new, neighbor.config):
+                        neighbor.rewire(new_node, candidate_cost)
 
-                neighbor = self.tree[neighbor_idx]
-                edge_cost = np.linalg.norm(np.array(q_new) - np.array(neighbor))
-                new_cost = self.costs[new_idx] + edge_cost
-
-                if new_cost < self.costs[neighbor_idx]:
-                    if self.check_edge(q_new, neighbor):
-                        # Rewire: change parent of neighbor to new node
-                        self.parents[neighbor_idx] = new_idx
-                        self.costs[neighbor_idx] = new_cost
-
-            # Check if goal is reached - DO NOT add goal as separate node
+            # Check if goal is reached
             dist_to_goal = np.linalg.norm(np.array(q_new) - np.array(goal))
-            if dist_to_goal < self.step_size * 2:
+            if dist_to_goal < EPSILON:
                 if self.check_edge(q_new, goal):
-                    goal_cost = self.costs[new_idx] + dist_to_goal
-                    if goal_cost < best_goal_cost:
-                        # Track which node reaches goal, don't add goal separately
-                        best_goal_idx = new_idx
-                        best_goal_cost = goal_cost
-                        print(f"  RRT* found path with cost {goal_cost:.3f} at iteration {it+1}")
+                    total_cost = new_node.cost + dist_to_goal
+                    if goal_node is None or total_cost < goal_node.cost + np.linalg.norm(
+                            np.array(goal_node.config) - np.array(goal)):
+                        goal_node = new_node
+                        print(f"  RRT* found path with cost {total_cost:.3f} at iteration {it+1}")
 
             if it % 500 == 0 and it > 0:
-                print(f"  RRT* iteration {it}/{max_iter}, tree size: {len(self.tree)}")
+                print(f"  RRT* iteration {it}/{max_iter}, tree size: {len(self.nodes)}")
 
-        # Reconstruct best path
-        if best_goal_idx is not None:
-            path = []
-            idx = best_goal_idx
-            while idx is not None:
-                path.append(self.tree[idx])
-                idx = self.parents[idx]
-            path = path[::-1]
-            path.append(goal)  # Add goal only once at the end
-
-            print(f"RRT*: Best path found with {len(path)} waypoints, cost: {best_goal_cost:.3f}")
+        # Return path
+        if goal_node is not None:
+            path = goal_node.retrace()
+            # Add actual goal if not already at goal
+            if np.linalg.norm(np.array(path[-1]) - np.array(goal)) > 1e-6:
+                path.append(goal)
+            total_cost = goal_node.cost + np.linalg.norm(np.array(goal_node.config) - np.array(goal))
+            print(f"RRT*: Best path found with {len(path)} waypoints, cost: {total_cost:.3f}")
             return path
 
         print("RRT*: No path found")
@@ -479,11 +494,11 @@ class RRTStarPlanner(BasePlanner):
 
     def draw_tree(self):
         """Visualize the RRT* tree in PyBullet."""
-        print(f"Drawing RRT* tree with {len(self.tree)} nodes...")
-        for i, parent_idx in self.parents.items():
-            if parent_idx is not None:
-                p1 = self.tree[parent_idx]
-                p2 = self.tree[i]
+        print(f"Drawing RRT* tree with {len(self.nodes)} nodes...")
+        for node in self.nodes:
+            if node.parent is not None:
+                p1 = node.parent.config
+                p2 = node.config
                 p.addUserDebugLine([p1[0], p1[1], 0.1],
                                    [p2[0], p2[1], 0.1],
                                    [0.5, 0.5, 1], lineWidth=1, lifeTime=0)
