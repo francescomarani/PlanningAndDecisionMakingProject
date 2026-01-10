@@ -15,6 +15,9 @@ class DynamicObstacle:
     and bounces off static obstacles/walls.
     """
 
+    # Path to the URDF file (resolved once)
+    _urdf_path: Optional[str] = None
+
     def __init__(self, radius: float = 0.25, height: float = 1.8, speed: float = 0.4):
         self.radius = radius
         self.height = height
@@ -22,7 +25,13 @@ class DynamicObstacle:
         self.body_id: Optional[int] = None
         self.position: np.ndarray = np.zeros(2)  # (x, y)
         self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
-        self.color = [1.0, 0.0, 0.0, 1.0]  # Bright red, full opacity
+
+        # Resolve URDF path if not already done
+        if DynamicObstacle._urdf_path is None:
+            urdf_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            DynamicObstacle._urdf_path = os.path.join(
+                urdf_dir, "urdfenvs", "dynamic_obstacle", "dynamic_obstacle.urdf"
+            )
 
     def spawn(self, position: Tuple[float, float], direction: Optional[Tuple[float, float]] = None):
         """Spawn obstacle at position with random or specified direction."""
@@ -39,14 +48,12 @@ class DynamicObstacle:
         if self.body_id is not None:
             p.removeBody(self.body_id)
 
-        collision_shape = p.createCollisionShape(p.GEOM_CYLINDER, radius=self.radius, height=self.height)
-        visual_shape = p.createVisualShape(p.GEOM_CYLINDER, radius=self.radius, length=self.height, rgbaColor=self.color)
-
-        self.body_id = p.createMultiBody(
-            baseMass=0,
-            baseCollisionShapeIndex=collision_shape,
-            baseVisualShapeIndex=visual_shape,
-            basePosition=[self.position[0], self.position[1], self.height / 2]
+        # Load URDF instead of createMultiBody
+        self.body_id = p.loadURDF(
+            DynamicObstacle._urdf_path,
+            [self.position[0], self.position[1], 0.0],
+            [0, 0, 0, 1],
+            useFixedBase=False
         )
 
     def update(self, dt: float, bounds: Tuple[float, float, float, float], check_collision_fn) -> None:
@@ -80,7 +87,7 @@ class DynamicObstacle:
 
         p.resetBasePositionAndOrientation(
             self.body_id,
-            [self.position[0], self.position[1], self.height / 2],
+            [self.position[0], self.position[1], 0.0],
             [0, 0, 0, 1]
         )
 
