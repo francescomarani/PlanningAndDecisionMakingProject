@@ -31,7 +31,7 @@ Both **Base MPC** and **Arm MPC** have **two distinct modes**:
 
 # Global planner (when mode=tracker)
 --base_global_planner prm|rrt|rrt*
---arm_global_planner prm|rrt|rrt*  # (stub for now)
+--arm_global_planner prm|rrt|rrt*  # rrt* falls back to rrt for the arm
 ```
 
 ### 🚗 Base MPC Features
@@ -54,7 +54,15 @@ Both **Base MPC** and **Arm MPC** have **two distinct modes**:
 ## 📦 Installation
 
 ```bash
-pip install numpy scipy casadi pybullet pinocchio urdfenvs
+cd albert_planning
+python3 -m venv venv
+source venv/bin/activate
+pip install -e .
+cd planning
+# NOTE: main.py run commands are untested; please validate in your environment.
+python3 main.py --config default --render --approach_dist 0.8 --target_x -1.55 --target_y 1.0 --target_z 1.0
+
+```
 ```
 
 ## 🎮 Preset Configurations
@@ -66,36 +74,31 @@ python main.py --list_configs
 
 ### Use a Preset
 ```bash
-# Fast testing
-python main.py --config fast_test --render --target_x 2.0 --target_y 1.0
+# Default planner (base + arm)
+python main.py --config default --render --target_x -1.55 --target_y 1.0 --target_z 1.5
 
-# Production quality
-python main.py --config production --render --target_x 3.0 --target_y 2.0
+# Base tracker with PRM
+python main.py --config tracker_prm --render --target_x 3.0 --target_y 2.0
 
-# Research optimal
-python main.py --config research_optimal --render
+# Arm tracker with PRM
+python main.py --config arm_tracker_prm --render --target_x 2.0 --target_y 1.0 --target_z 0.8
 ```
 
-Available presets: `default`, `fast_test`, `tracker_prm`, `tracker_rrt_star`, `aggressive`, `precise`, `smooth`, `obstacles_simple`, `obstacles_complex`, `production`, `research_optimal`
+Available presets: `default`, `tracker_prm`, `tracker_rrt`, `tracker_rrt_star`, `arm_tracker_prm`, `arm_tracker_rrt`, `both_tracker_prm`, `both_tracker_mixed`, `compare_prm_vs_rrt`, `compare_planner_vs_tracker`
 
 ## 🚀 Usage Examples
+Note: The `main.py` run commands in this section are untested; please validate in your environment.
 
-### 1️⃣ Base & Arm: Both PLANNER mode
+### 1️⃣ Base Example: Base & Arm PLANNER mode
 
-**Both use goal in cost function (no global planning)**
+**Reach the bottle with base + arm using the default planner preset**
 
 ```bash
-python main.py \
-  --render \
-  --target_x 3.0 --target_y 2.0 --target_z 0.8 \
-  --base_mode planner \
-  --arm_mode planner \
-  --base_horizon 20 \
-  --arm_horizon 20
+python main.py --config default --render --target_x -1.55 --target_y 1.0 --target_z 1.5
 ```
 
 **How it works:**
-- ✅ Base MPC: Goal `(3.0, 2.0)` in cost → generates path on-the-fly
+- ✅ Base MPC: Goal `(-1.55, 1.0)` in cost → generates path on-the-fly
 - ✅ Arm MPC: IK target `q*` in cost → reaches joint configuration
 
 ---
@@ -229,7 +232,7 @@ python main.py \
 | `--base_mode` | planner | **planner** (goal in cost) or **tracker** (follow path) |
 | `--base_global_planner` | prm | Global planner when base_mode=tracker: **prm**, **rrt**, **rrt*** |
 | `--arm_mode` | planner | **planner** (goal in cost) or **tracker** (follow trajectory) |
-| `--arm_global_planner` | prm | Global planner when arm_mode=tracker (not yet implemented) |
+| `--arm_global_planner` | prm | Global planner when arm_mode=tracker (prm/rrt; rrt* falls back to rrt) |
 | `--prm_samples` | 1000 | PRM roadmap samples |
 | `--prm_k_neighbors` | 10 | PRM nearest neighbors |
 | `--rrt_max_iter` | 5000 | RRT/RRT* max iterations |
@@ -450,17 +453,6 @@ python main.py --config both_tracker_prm --render \
    - `--base_max_iter 50`: Accurate but slower
 
 4. **Warm start**: Always enabled by default for speed
-
----
-
-## 🚀 Next Steps
-
-- [ ] Add PRM/RRT for arm joint-space planning
-- [ ] Implement RRT-Connect
-- [ ] Add visualization/plotting utilities
-- [ ] Early arm motion start (parallel planning)
-- [ ] Dynamic obstacle avoidance
-- [ ] Replanning capabilities
 
 ---
 
