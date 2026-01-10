@@ -15,8 +15,7 @@ class DynamicObstacle:
     and bounces off static obstacles/walls.
     """
 
-    # Path to the URDF file (resolved once)
-    _urdf_path: Optional[str] = None
+    _counter = 0  # Counter for unique names
 
     def __init__(self, radius: float = 0.25, height: float = 1.8, speed: float = 0.4):
         self.radius = radius
@@ -25,16 +24,13 @@ class DynamicObstacle:
         self.body_id: Optional[int] = None
         self.position: np.ndarray = np.zeros(2)  # (x, y)
         self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
+        self.obstacle = None  # mpscenes obstacle reference
 
-        # Resolve URDF path if not already done
-        if DynamicObstacle._urdf_path is None:
-            urdf_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            DynamicObstacle._urdf_path = os.path.join(
-                urdf_dir, "urdfenvs", "dynamic_obstacle", "dynamic_obstacle.urdf"
-            )
+    def spawn(self, position: Tuple[float, float], env,
+              direction: Optional[Tuple[float, float]] = None):
+        """Spawn obstacle at position using mpscenes CylinderObstacle."""
+        from mpscenes.obstacles.cylinder_obstacle import CylinderObstacle
 
-    def spawn(self, position: Tuple[float, float], direction: Optional[Tuple[float, float]] = None):
-        """Spawn obstacle at position with random or specified direction."""
         self.position = np.array(position)
 
         if direction is None:
@@ -45,16 +41,30 @@ class DynamicObstacle:
         dir_vec = dir_vec / (np.linalg.norm(dir_vec) + 1e-6)
         self.velocity = dir_vec * self.speed
 
-        if self.body_id is not None:
-            p.removeBody(self.body_id)
+        # Create CylinderObstacle (same as static obstacles)
+        DynamicObstacle._counter += 1
+        content_dict = {
+            'type': 'cylinder',
+            'geometry': {
+                'position': [self.position[0], self.position[1], self.height / 2],
+                'radius': self.radius,
+                'height': self.height,
+            },
+            'rgba': [1.0, 0.2, 0.2, 1.0],  # Red
+            'movable': True,
+        }
 
-        # Load URDF instead of createMultiBody
-        self.body_id = p.loadURDF(
-            DynamicObstacle._urdf_path,
-            [self.position[0], self.position[1], 0.0],
-            [0, 0, 0, 1],
-            useFixedBase=False
+        self.obstacle = CylinderObstacle(
+            name=f"dynamic_obstacle_{DynamicObstacle._counter}",
+            content_dict=content_dict
         )
+
+        # Add to environment (this makes it visible!)
+        env.add_obstacle(self.obstacle)
+
+        # Get the body ID from the obstacle
+        # The obstacle stores its body id after being added
+        self.body_id = self.obstacle.bullet_id()
 
     def update(self, dt: float, bounds: Tuple[float, float, float, float], check_collision_fn) -> None:
         """Update position, bounce off walls and static obstacles."""
@@ -663,7 +673,7 @@ class BarEnvironment(UrdfEnv):
             obs = DynamicObstacle(radius=radius, height=1.8, speed=speed)
             pos = self._find_free_position(radius, robot_id)
             if pos is not None:
-                obs.spawn(pos)
+                obs.spawn(pos, env=self)  # Pass environment for add_obstacle
                 self.dynamic_obstacles.append(obs)
                 print(f"  Obstacle {i+1}: pos=({pos[0]:.2f}, {pos[1]:.2f}), "
                       f"vel=({obs.velocity[0]:.2f}, {obs.velocity[1]:.2f})")
