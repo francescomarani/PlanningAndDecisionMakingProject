@@ -15,9 +15,6 @@ class DynamicObstacle:
     and bounces off static obstacles/walls.
     """
 
-    # Path to the URDF file (resolved once)
-    _urdf_path: Optional[str] = None
-
     def __init__(self, radius: float = 0.25, height: float = 1.8, speed: float = 0.4):
         self.radius = radius
         self.height = height
@@ -26,17 +23,11 @@ class DynamicObstacle:
         self.position: np.ndarray = np.zeros(2)  # (x, y)
         self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
 
-        # Resolve URDF path if not already done - use barstool as test
-        if DynamicObstacle._urdf_path is None:
-            from pathlib import Path
-            THIS_FILE = Path(__file__).resolve()
-            PROJECT_ROOT = THIS_FILE.parents[1]
-            # Use barstool URDF as test (known to work)
-            DynamicObstacle._urdf_path = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
-
-    def spawn(self, position: Tuple[float, float], direction: Optional[Tuple[float, float]] = None):
-        """Spawn obstacle at position with random or specified direction."""
+    def spawn(self, position: Tuple[float, float], body_id: int,
+              direction: Optional[Tuple[float, float]] = None):
+        """Activate a pre-created obstacle body at position."""
         self.position = np.array(position)
+        self.body_id = body_id
 
         if direction is None:
             angle = random.uniform(0, 2 * np.pi)
@@ -46,19 +37,12 @@ class DynamicObstacle:
         dir_vec = dir_vec / (np.linalg.norm(dir_vec) + 1e-6)
         self.velocity = dir_vec * self.speed
 
-        if self.body_id is not None:
-            p.removeBody(self.body_id)
-
-        # Load URDF instead of createMultiBody
-        self.body_id = p.loadURDF(
-            DynamicObstacle._urdf_path,
+        # Move pre-created body to position
+        p.resetBasePositionAndOrientation(
+            self.body_id,
             [self.position[0], self.position[1], 0.0],
-            [0, 0, 0, 1],
-            useFixedBase=False
+            [0, 0, 0, 1]
         )
-
-        # Force visual data sync
-        p.syncBodyInfo(self.body_id)
 
     def update(self, dt: float, bounds: Tuple[float, float, float, float], check_collision_fn) -> None:
         """Update position, bounce off walls and static obstacles."""
@@ -226,7 +210,10 @@ class BarEnvironment(UrdfEnv):
         
         # Always load visual furniture
         self._load_furniture()
-        
+
+        # Pre-create dynamic obstacle bodies (hidden underground)
+        self._precreate_dynamic_obstacles()
+
         print("=" * 50)
         print("Bar Environment setup complete!")
         print("=" * 50)
@@ -638,6 +625,31 @@ class BarEnvironment(UrdfEnv):
     # DYNAMIC OBSTACLES
     # =========================================================================
 
+    MAX_DYNAMIC_OBSTACLES = 10  # Pre-create this many obstacle bodies
+
+    def _precreate_dynamic_obstacles(self) -> None:
+        """Pre-create dynamic obstacle bodies (hidden underground) during init."""
+        from pathlib import Path
+        THIS_FILE = Path(__file__).resolve()
+        PROJECT_ROOT = THIS_FILE.parents[1]
+        # Use barstool URDF for now (known to render correctly)
+        urdf_path = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
+
+        self._precreated_obstacle_bodies: List[int] = []
+        self._precreated_obstacles_used: List[bool] = []
+
+        for i in range(self.MAX_DYNAMIC_OBSTACLES):
+            body_id = p.loadURDF(
+                urdf_path,
+                [0, 0, -100],  # Hidden underground
+                [0, 0, 0, 1],
+                useFixedBase=False
+            )
+            self._precreated_obstacle_bodies.append(body_id)
+            self._precreated_obstacles_used.append(False)
+
+        print(f"✓ Pre-created {self.MAX_DYNAMIC_OBSTACLES} dynamic obstacle bodies")
+
     def spawn_dynamic_obstacles(self, n_obstacles: int = 3, speed: float = 0.4,
                                  radius: float = 0.25, robot_id: Optional[int] = None) -> None:
         """
@@ -661,23 +673,31 @@ class BarEnvironment(UrdfEnv):
             self.ROOM_SIZE_HORIZ / 2 - margin
         )
 
+        n_obstacles = min(n_obstacles, self.MAX_DYNAMIC_OBSTACLES)
         print(f"\n=== Spawning {n_obstacles} dynamic obstacles ===")
 
+        spawned = 0
         for i in range(n_obstacles):
-            obs = DynamicObstacle(radius=radius, height=1.8, speed=speed)
+            if spawned >= len(self._precreated_obstacle_bodies):
+                print(f"  No more pre-created bodies available")
+                break
+
             pos = self._find_free_position(radius, robot_id)
             if pos is not None:
-                obs.spawn(pos)
+                # Get a pre-created body
+                body_id = self._precreated_obstacle_bodies[spawned]
+
+                obs = DynamicObstacle(radius=radius, height=1.8, speed=speed)
+                obs.spawn(pos, body_id)
                 self.dynamic_obstacles.append(obs)
+                spawned += 1
+
                 print(f"  Obstacle {i+1}: pos=({pos[0]:.2f}, {pos[1]:.2f}), "
                       f"vel=({obs.velocity[0]:.2f}, {obs.velocity[1]:.2f})")
             else:
                 print(f"  Obstacle {i+1}: Could not find free position, skipped")
 
         print(f"  Total spawned: {len(self.dynamic_obstacles)}")
-
-        # Force rendering sync for newly added bodies
-        p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1)
 
     def _find_free_position(self, radius: float, robot_id: Optional[int],
                             max_attempts: int = 100) -> Optional[Tuple[float, float]]:
