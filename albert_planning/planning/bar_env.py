@@ -1,10 +1,149 @@
 import numpy as np
 import pybullet as p
 import os
-from typing import List, Optional
+import random
+from typing import List, Optional, Tuple
 from urdfenvs.urdf_common.generic_robot import GenericRobot
 from urdfenvs.urdf_common.urdf_env import UrdfEnv
 from mpscenes.obstacles.box_obstacle import BoxObstacle
+
+
+class DynamicObstacle:
+    """
+    A dynamic obstacle (cylinder) that moves at constant velocity.
+
+    Spawns in a free position, moves in a random direction,
+    and bounces off static obstacles/walls.
+    """
+
+    def __init__(self, radius: float = 0.25, height: float = 1.0, speed: float = 0.4):
+        """
+        Initialize dynamic obstacle parameters.
+
+        Args:
+            radius: Cylinder radius [m]
+            height: Cylinder height [m]
+            speed: Movement speed [m/s]
+        """
+        self.radius = radius
+        self.height = height
+        self.speed = speed
+
+        self.body_id: Optional[int] = None
+        self.position: np.ndarray = np.zeros(2)  # (x, y)
+        self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
+
+        # Visual color (red-orange)
+        self.color = [0.9, 0.3, 0.1, 0.8]
+
+    def spawn(self, position: Tuple[float, float], direction: Optional[Tuple[float, float]] = None):
+        """
+        Spawn the obstacle at given position with random or specified direction.
+
+        Args:
+            position: (x, y) spawn position
+            direction: (dx, dy) movement direction (normalized), or None for random
+        """
+        self.position = np.array(position)
+
+        # Random direction if not specified
+        if direction is None:
+            angle = random.uniform(0, 2 * np.pi)
+            direction = (np.cos(angle), np.sin(angle))
+
+        # Normalize and scale by speed
+        dir_vec = np.array(direction)
+        dir_vec = dir_vec / (np.linalg.norm(dir_vec) + 1e-6)
+        self.velocity = dir_vec * self.speed
+
+        # Create PyBullet collision shape and body
+        if self.body_id is not None:
+            p.removeBody(self.body_id)
+
+        collision_shape = p.createCollisionShape(
+            p.GEOM_CYLINDER,
+            radius=self.radius,
+            height=self.height
+        )
+        visual_shape = p.createVisualShape(
+            p.GEOM_CYLINDER,
+            radius=self.radius,
+            length=self.height,
+            rgbaColor=self.color
+        )
+
+        self.body_id = p.createMultiBody(
+            baseMass=0,  # Static mass (we move it manually)
+            baseCollisionShapeIndex=collision_shape,
+            baseVisualShapeIndex=visual_shape,
+            basePosition=[self.position[0], self.position[1], self.height / 2]
+        )
+
+    def update(self, dt: float, bounds: Tuple[float, float, float, float],
+               check_collision_fn) -> None:
+        """
+        Update obstacle position. Bounce off walls and static obstacles.
+
+        Args:
+            dt: Time step [s]
+            bounds: (x_min, x_max, y_min, y_max) world bounds
+            check_collision_fn: Function(x, y, radius) -> bool, returns True if collision
+        """
+        if self.body_id is None:
+            return
+
+        x_min, x_max, y_min, y_max = bounds
+
+        # Predict next position
+        new_pos = self.position + self.velocity * dt
+
+        # Check wall collision and bounce
+        bounce = False
+
+        # X bounds
+        if new_pos[0] - self.radius < x_min:
+            new_pos[0] = x_min + self.radius
+            self.velocity[0] = abs(self.velocity[0])
+            bounce = True
+        elif new_pos[0] + self.radius > x_max:
+            new_pos[0] = x_max - self.radius
+            self.velocity[0] = -abs(self.velocity[0])
+            bounce = True
+
+        # Y bounds
+        if new_pos[1] - self.radius < y_min:
+            new_pos[1] = y_min + self.radius
+            self.velocity[1] = abs(self.velocity[1])
+            bounce = True
+        elif new_pos[1] + self.radius > y_max:
+            new_pos[1] = y_max - self.radius
+            self.velocity[1] = -abs(self.velocity[1])
+            bounce = True
+
+        # Check collision with static obstacles
+        if check_collision_fn(new_pos[0], new_pos[1], self.radius, exclude_body=self.body_id):
+            # Bounce: reverse velocity
+            self.velocity = -self.velocity
+            # Don't update position, stay in place
+        else:
+            self.position = new_pos
+
+        # Update PyBullet body position
+        p.resetBasePositionAndOrientation(
+            self.body_id,
+            [self.position[0], self.position[1], self.height / 2],
+            [0, 0, 0, 1]
+        )
+
+    def remove(self):
+        """Remove obstacle from simulation."""
+        if self.body_id is not None:
+            p.removeBody(self.body_id)
+            self.body_id = None
+
+    def get_state(self) -> Tuple[np.ndarray, np.ndarray]:
+        """Return current (position, velocity)."""
+        return self.position.copy(), self.velocity.copy()
 
 
 class BarEnvironment(UrdfEnv):
@@ -40,7 +179,11 @@ class BarEnvironment(UrdfEnv):
         chair_urdf_prefix: str = "urdfenvs/chair/chair_table",
         table_urdf_prefix: str = "urdfenvs/round_table/round_table",
         auto_setup_scene: bool = True,
-        furniture_as_obstacles: bool = True  # NEW: Add furniture as MPC obstacles
+        furniture_as_obstacles: bool = True,  # Add furniture as MPC obstacles
+        # Dynamic obstacles parameters
+        n_dynamic_obstacles: int = 0,  # Number of dynamic obstacles (0 = disabled)
+        dynamic_obs_speed: float = 0.4,  # Speed [m/s]
+        dynamic_obs_radius: float = 0.25,  # Radius [m]
     ) -> None:
         """
         Initialize Bar Environment.
@@ -69,7 +212,19 @@ class BarEnvironment(UrdfEnv):
             If True, add simplified furniture as BoxObstacle for MPC collision avoidance.
             If False, furniture is only visual (loaded as PyBullet bodies).
             Default: False (visual only)
+        n_dynamic_obstacles : int
+            Number of dynamic obstacles to spawn (0 = disabled)
+        dynamic_obs_speed : float
+            Movement speed of dynamic obstacles [m/s]
+        dynamic_obs_radius : float
+            Radius of dynamic obstacle cylinders [m]
         """
+        # Store dynamic obstacle config (before super().__init__ which may call setup)
+        self._n_dynamic_obstacles = n_dynamic_obstacles
+        self._dynamic_obs_speed = dynamic_obs_speed
+        self._dynamic_obs_radius = dynamic_obs_radius
+        self.dynamic_obstacles = []  # Initialize empty list
+
         # Initialize parent UrdfEnv
         super().__init__(
             robots=robots,
@@ -109,24 +264,36 @@ class BarEnvironment(UrdfEnv):
         if auto_setup_scene:
             self.setup_bar_scene()
     
-    def setup_bar_scene(self) -> None:
+    def setup_bar_scene(self, robot_id: Optional[int] = None) -> None:
         """
         Setup the complete bar scene with walls, bar, and furniture.
         This method can be called manually if auto_setup_scene=False.
         Can also be used to reload the scene after modifications.
+
+        Args:
+            robot_id: Optional robot body ID to avoid when spawning dynamic obstacles
         """
         print("=" * 50)
         print("Setting up Bar Environment...")
         print("=" * 50)
-        
+
         self._add_walls_and_bar()
-        
+
         # Add furniture as obstacles if requested (for MPC)
         if self.furniture_as_obstacles:
             self._add_furniture_obstacles()
-        
+
         # Always load visual furniture
         self._load_furniture()
+
+        # Spawn dynamic obstacles if configured
+        if self._n_dynamic_obstacles > 0:
+            self.spawn_dynamic_obstacles(
+                n_obstacles=self._n_dynamic_obstacles,
+                speed=self._dynamic_obs_speed,
+                radius=self._dynamic_obs_radius,
+                robot_id=robot_id
+            )
         
         print("=" * 50)
         print("Bar Environment setup complete!")
@@ -524,13 +691,164 @@ class BarEnvironment(UrdfEnv):
     def get_furniture_count(self) -> dict:
         """
         Get count of furniture items in the scene.
-        
+
         Returns
         -------
         dict
             Dictionary with counts for each furniture category
         """
         return {
-            category: len(body_ids) 
+            category: len(body_ids)
             for category, body_ids in self.furniture_bodies.items()
         }
+
+    # =========================================================================
+    # DYNAMIC OBSTACLES
+    # =========================================================================
+
+    def spawn_dynamic_obstacles(self, n_obstacles: int = 3, speed: float = 0.4,
+                                 radius: float = 0.25, robot_id: Optional[int] = None) -> None:
+        """
+        Spawn dynamic obstacles in free positions.
+
+        Args:
+            n_obstacles: Number of obstacles to spawn
+            speed: Movement speed [m/s]
+            radius: Obstacle radius [m]
+            robot_id: Robot body ID to avoid when spawning
+        """
+        self.dynamic_obstacles: List[DynamicObstacle] = []
+        self.dynamic_obs_robot_id = robot_id
+
+        # World bounds (with margin)
+        margin = 1.0
+        self.dynamic_obs_bounds = (
+            -self.ROOM_SIZE_VERT / 2 + margin,
+            self.ROOM_SIZE_VERT / 2 - margin,
+            -self.ROOM_SIZE_HORIZ / 2 + margin,
+            self.ROOM_SIZE_HORIZ / 2 - margin
+        )
+
+        print(f"\n=== Spawning {n_obstacles} dynamic obstacles ===")
+
+        for i in range(n_obstacles):
+            obs = DynamicObstacle(radius=radius, height=1.0, speed=speed)
+
+            # Find free position
+            pos = self._find_free_position(radius, robot_id)
+            if pos is not None:
+                obs.spawn(pos)
+                self.dynamic_obstacles.append(obs)
+                print(f"  Obstacle {i+1}: pos=({pos[0]:.2f}, {pos[1]:.2f}), "
+                      f"vel=({obs.velocity[0]:.2f}, {obs.velocity[1]:.2f})")
+            else:
+                print(f"  Obstacle {i+1}: Could not find free position, skipped")
+
+        print(f"  Total spawned: {len(self.dynamic_obstacles)}")
+
+    def _find_free_position(self, radius: float, robot_id: Optional[int],
+                            max_attempts: int = 100) -> Optional[Tuple[float, float]]:
+        """
+        Find a free position for spawning.
+
+        Args:
+            radius: Object radius to check
+            robot_id: Robot body ID to avoid
+            max_attempts: Maximum sampling attempts
+
+        Returns:
+            (x, y) position or None if not found
+        """
+        x_min, x_max, y_min, y_max = self.dynamic_obs_bounds
+
+        for _ in range(max_attempts):
+            x = random.uniform(x_min, x_max)
+            y = random.uniform(y_min, y_max)
+
+            if not self._check_position_collision(x, y, radius, robot_id):
+                return (x, y)
+
+        return None
+
+    def _check_position_collision(self, x: float, y: float, radius: float,
+                                   exclude_body: Optional[int] = None) -> bool:
+        """
+        Check if position collides with static obstacles.
+
+        Args:
+            x, y: Position to check
+            radius: Object radius
+            exclude_body: Body ID to exclude from check (e.g., self)
+
+        Returns:
+            True if collision detected
+        """
+        # AABB check
+        aabb_min = [x - radius, y - radius, 0.1]
+        aabb_max = [x + radius, y + radius, 1.5]
+
+        overlaps = p.getOverlappingObjects(aabb_min, aabb_max)
+        if overlaps:
+            for body_id, _ in overlaps:
+                # Skip excluded body
+                if exclude_body is not None and body_id == exclude_body:
+                    continue
+                # Skip robot
+                if self.dynamic_obs_robot_id is not None and body_id == self.dynamic_obs_robot_id:
+                    continue
+
+                # Check if it's a real obstacle (not floor)
+                try:
+                    body_name = p.getBodyInfo(body_id)[1].decode('utf-8')
+                    if "floor" not in body_name.lower() and "plane" not in body_name.lower():
+                        return True
+                except:
+                    return True
+
+        return False
+
+    def update_dynamic_obstacles(self) -> None:
+        """Update all dynamic obstacles (call each simulation step)."""
+        if not hasattr(self, 'dynamic_obstacles'):
+            return
+
+        for obs in self.dynamic_obstacles:
+            obs.update(
+                self._dt,
+                self.dynamic_obs_bounds,
+                self._check_position_collision
+            )
+
+    def get_dynamic_obstacles_state(self) -> List[Tuple[np.ndarray, np.ndarray, float]]:
+        """
+        Get state of all dynamic obstacles for MPC.
+
+        Returns:
+            List of (position, velocity, radius) tuples
+        """
+        if not hasattr(self, 'dynamic_obstacles'):
+            return []
+
+        states = []
+        for obs in self.dynamic_obstacles:
+            pos, vel = obs.get_state()
+            states.append((pos, vel, obs.radius))
+        return states
+
+    def remove_dynamic_obstacles(self) -> None:
+        """Remove all dynamic obstacles."""
+        if hasattr(self, 'dynamic_obstacles'):
+            for obs in self.dynamic_obstacles:
+                obs.remove()
+            self.dynamic_obstacles = []
+            print("Removed all dynamic obstacles")
+
+    def step(self, action):
+        """
+        Override step to update dynamic obstacles automatically.
+        """
+        # Update dynamic obstacles
+        self.update_dynamic_obstacles()
+
+        # Call parent step
+        return super().step(action)
