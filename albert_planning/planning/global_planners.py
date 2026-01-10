@@ -447,18 +447,14 @@ class RRTStarPlanner(BasePlanner):
                         self.parents[neighbor_idx] = new_idx
                         self.costs[neighbor_idx] = new_cost
 
-            # Check if goal is reached
+            # Check if goal is reached - DO NOT add goal as separate node
             dist_to_goal = np.linalg.norm(np.array(q_new) - np.array(goal))
-            if dist_to_goal < self.step_size:
+            if dist_to_goal < self.step_size * 2:
                 if self.check_edge(q_new, goal):
                     goal_cost = self.costs[new_idx] + dist_to_goal
                     if goal_cost < best_goal_cost:
-                        # Add or update goal in tree
-                        if best_goal_idx is None:
-                            best_goal_idx = len(self.tree)
-                            self.tree.append(goal)
-                        self.parents[best_goal_idx] = new_idx
-                        self.costs[best_goal_idx] = goal_cost
+                        # Track which node reaches goal, don't add goal separately
+                        best_goal_idx = new_idx
                         best_goal_cost = goal_cost
                         print(f"  RRT* found path with cost {goal_cost:.3f} at iteration {it+1}")
 
@@ -473,6 +469,7 @@ class RRTStarPlanner(BasePlanner):
                 path.append(self.tree[idx])
                 idx = self.parents[idx]
             path = path[::-1]
+            path.append(goal)  # Add goal only once at the end
 
             print(f"RRT*: Best path found with {len(path)} waypoints, cost: {best_goal_cost:.3f}")
             return path
