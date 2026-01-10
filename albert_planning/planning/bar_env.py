@@ -26,12 +26,13 @@ class DynamicObstacle:
         self.position: np.ndarray = np.zeros(2)  # (x, y)
         self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
 
-        # Resolve URDF path if not already done
+        # Resolve URDF path if not already done - use barstool as test
         if DynamicObstacle._urdf_path is None:
-            urdf_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            DynamicObstacle._urdf_path = os.path.join(
-                urdf_dir, "urdfenvs", "dynamic_obstacle", "dynamic_obstacle.urdf"
-            )
+            from pathlib import Path
+            THIS_FILE = Path(__file__).resolve()
+            PROJECT_ROOT = THIS_FILE.parents[1]
+            # Use barstool URDF as test (known to work)
+            DynamicObstacle._urdf_path = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
 
     def spawn(self, position: Tuple[float, float], direction: Optional[Tuple[float, float]] = None):
         """Spawn obstacle at position with random or specified direction."""
