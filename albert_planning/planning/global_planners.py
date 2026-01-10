@@ -310,57 +310,96 @@ class RRTPlanner(BasePlanner):
 class RRTStarPlanner(BasePlanner):
     """RRT* planner with asymptotic optimality for 2D base motion.
 
-    Uses OptimalNode inner class for proper cost propagation during rewiring,
-    based on pybullet_planning implementation.
+    Based on pybullet_planning implementation with:
+    - OptimalNode class with edge cost (d) and path storage
+    - Two-phase rewiring
+    - Informed sampling (reject samples that can't improve solution)
+    - Proper cost propagation through children
     """
 
     class OptimalNode:
         """Node class for RRT* with cost tracking and rewiring support."""
 
-        def __init__(self, config, parent=None, cost=0.0):
+        def __init__(self, config, parent=None, d=0.0, path=None, iteration=None):
+            """
+            Args:
+                config: Node configuration (x, y)
+                parent: Parent node
+                d: Edge cost from parent to this node
+                path: Intermediate path points from parent (excluding endpoints)
+                iteration: Iteration when node was created
+            """
             self.config = config
             self.parent = parent
             self.children = set()
-            self.cost = cost
+            self.d = d  # Edge cost from parent
+            self.path = path if path is not None else []
+            self.iteration = iteration
+
             if parent is not None:
+                self.cost = parent.cost + d
                 self.parent.children.add(self)
+            else:
+                self.cost = d
 
-        def rewire(self, new_parent, new_cost):
-            """Change parent and update costs recursively."""
+            self.solution = False  # Is this node on the solution path?
+
+        def set_solution(self, solution: bool):
+            """Mark this node and ancestors as part of solution path."""
+            if self.solution is solution:
+                return
+            self.solution = solution
             if self.parent is not None:
-                self.parent.children.discard(self)
-            self.parent = new_parent
-            self.parent.children.add(self)
-            self.cost = new_cost
-            self._update_children_costs()
-
-        def _update_children_costs(self):
-            """Recursively update costs of all descendants."""
-            for child in self.children:
-                edge_cost = np.linalg.norm(
-                    np.array(child.config) - np.array(self.config))
-                child.cost = self.cost + edge_cost
-                child._update_children_costs()
+                self.parent.set_solution(solution)
 
         def retrace(self) -> List[Tuple]:
             """Reconstruct path from start to this node."""
-            path = []
-            node = self
-            while node is not None:
-                path.append(node.config)
-                node = node.parent
-            return path[::-1]
+            if self.parent is None:
+                return self.path + [self.config]
+            return self.parent.retrace() + self.path + [self.config]
+
+        def rewire(self, new_parent, d: float, path: List = None, iteration=None):
+            """Change parent and update costs recursively."""
+            if self.solution:
+                self.parent.set_solution(False)
+
+            self.parent.children.discard(self)
+            self.parent = new_parent
+            self.parent.children.add(self)
+
+            if self.solution:
+                self.parent.set_solution(True)
+
+            self.d = d
+            self.path = path if path is not None else []
+            self._update_cost()
+            self.last_rewire = iteration
+
+        def _update_cost(self):
+            """Recursively update cost of this node and all descendants."""
+            self.cost = self.parent.cost + self.d
+            for child in self.children:
+                child._update_cost()
+
+        def __str__(self):
+            return f"OptimalNode({self.config}, cost={self.cost:.3f})"
+
+        __repr__ = __str__
 
     def __init__(self, bounds, robot_radius=0.35, step_size=0.1, robot_id=None):
         super().__init__(bounds, robot_radius, step_size, robot_id)
         self.nodes = []
+
+    def distance(self, p1: Tuple, p2: Tuple) -> float:
+        """Euclidean distance between two configurations."""
+        return float(np.linalg.norm(np.array(p1) - np.array(p2)))
 
     def nearest(self, pos: Tuple[float, float]) -> 'RRTStarPlanner.OptimalNode':
         """Find nearest node to position."""
         best_node = None
         best_dist = float('inf')
         for node in self.nodes:
-            dist = np.linalg.norm(np.array(pos) - np.array(node.config))
+            dist = self.distance(node.config, pos)
             if dist < best_dist:
                 best_dist = dist
                 best_node = node
@@ -368,33 +407,70 @@ class RRTStarPlanner(BasePlanner):
 
     def near(self, pos: Tuple[float, float], radius: float) -> List['RRTStarPlanner.OptimalNode']:
         """Find all nodes within radius."""
-        neighbors = []
-        for node in self.nodes:
-            if np.linalg.norm(np.array(pos) - np.array(node.config)) < radius:
-                neighbors.append(node)
-        return neighbors
+        return [node for node in self.nodes
+                if self.distance(node.config, pos) < radius]
 
-    def steer(self, p_from: Tuple, p_to: Tuple) -> Tuple[float, float]:
-        """Steer from p_from toward p_to with limited step size."""
+    def extend(self, p_from: Tuple, p_to: Tuple) -> List[Tuple]:
+        """
+        Extend from p_from toward p_to, returning intermediate points.
+
+        Returns list of configurations from p_from to p_to (or as far as step_size allows).
+        The returned path includes intermediate points for collision checking.
+        """
         direction = np.array(p_to) - np.array(p_from)
         dist = np.linalg.norm(direction)
-        if dist < self.step_size:
-            return p_to
-        direction = direction / dist * self.step_size
-        new_pos = np.array(p_from) + direction
-        return (float(new_pos[0]), float(new_pos[1]))
+
+        if dist < 1e-6:
+            return [p_from]
+
+        # Normalize direction
+        direction = direction / dist
+
+        # Generate intermediate points
+        path = []
+        n_steps = max(1, int(dist / self.step_size))
+        actual_step = dist / n_steps
+
+        for i in range(1, n_steps + 1):
+            pt = np.array(p_from) + direction * (i * actual_step)
+            path.append((float(pt[0]), float(pt[1])))
+
+        return path
+
+    def safe_path(self, path: List[Tuple]) -> List[Tuple]:
+        """Return collision-free prefix of path."""
+        safe = []
+        for q in path:
+            if not self.is_free(q):
+                break
+            safe.append(q)
+        return safe
 
     def get_radius(self, n: int) -> float:
-        """Compute near radius for RRT*."""
+        """Compute near radius for RRT* using asymptotically optimal formula."""
         if n < 2:
             return self.step_size * 5
+        # gamma * (log(n)/n)^(1/d) where d=2 for 2D
         gamma = 1.5
         radius = gamma * np.sqrt(np.log(n) / n)
-        return min(radius * 2, self.step_size * 5)
+        return max(radius, self.step_size * 2)
 
     def find_path(self, start: Tuple, goal: Tuple,
-                  max_iter: int = 2000, goal_bias: float = 0.1) -> List[Tuple]:
-        """Find optimal path using RRT*."""
+                  max_iter: int = 2000, goal_bias: float = 0.2,
+                  informed: bool = True) -> List[Tuple]:
+        """
+        Find optimal path using RRT*.
+
+        Args:
+            start: Start position (x, y)
+            goal: Goal position (x, y)
+            max_iter: Maximum iterations
+            goal_bias: Probability of sampling goal directly
+            informed: If True, reject samples that can't improve current solution
+
+        Returns:
+            List of (x, y) waypoints or empty list if no path found
+        """
         if not self.is_free(start):
             print("RRT*: Start position is obstructed!")
             return []
@@ -402,91 +478,98 @@ class RRTStarPlanner(BasePlanner):
             print("RRT*: Goal position is obstructed!")
             return []
 
-        print(f"RRT*: Planning with max_iter={max_iter}, goal_bias={goal_bias}...")
+        print(f"RRT*: Planning with max_iter={max_iter}, goal_bias={goal_bias}, informed={informed}...")
 
         # Initialize with start node
-        start_node = self.OptimalNode(start, parent=None, cost=0.0)
+        start_node = self.OptimalNode(start, parent=None, d=0.0, iteration=0)
         self.nodes = [start_node]
 
         goal_node = None  # Best node that reaches the goal
-        EPSILON = self.step_size * 2  # Tolerance for goal reach
+        EPSILON = self.step_size  # Tolerance for goal reach
 
-        for it in range(max_iter):
-            # Sample (with goal bias)
+        for iteration in range(1, max_iter + 1):
+            # Sample (with goal bias when no solution found yet)
             do_goal = (goal_node is None) and (random.random() < goal_bias)
             if do_goal:
-                q_rand = goal
+                s = goal
             else:
                 try:
-                    q_rand = self.sample_free()
+                    s = self.sample_free()
                 except RuntimeError:
                     continue
 
-            # Find nearest and steer
-            nearest_node = self.nearest(q_rand)
-            q_new = self.steer(nearest_node.config, q_rand)
+            # Informed sampling: reject if sample can't improve solution
+            if informed and goal_node is not None:
+                if self.distance(start, s) + self.distance(s, goal) >= goal_node.cost:
+                    continue
 
-            # Check collision
-            if not self.is_free(q_new):
+            # Find nearest node and extend toward sample
+            nearest_node = self.nearest(s)
+            path = self.safe_path(self.extend(nearest_node.config, s))
+
+            if len(path) == 0:
                 continue
-            if not self.check_edge(nearest_node.config, q_new):
+
+            # New configuration is the last point in safe path
+            q_new = path[-1]
+            d_new = self.distance(nearest_node.config, q_new)
+
+            # Check if we actually made progress
+            if d_new < 1e-6:
                 continue
 
-            # Compute cost via nearest
-            edge_cost = np.linalg.norm(np.array(q_new) - np.array(nearest_node.config))
-            new_cost = nearest_node.cost + edge_cost
-
-            # Find neighbors for rewiring
+            # Find neighbors within radius
             radius = self.get_radius(len(self.nodes))
             neighbors = self.near(q_new, radius)
 
-            # Find best parent among neighbors
-            best_parent = nearest_node
-            best_cost = new_cost
-
-            for neighbor in neighbors:
-                edge_cost = np.linalg.norm(np.array(q_new) - np.array(neighbor.config))
-                candidate_cost = neighbor.cost + edge_cost
-                if candidate_cost < best_cost:
-                    if self.check_edge(neighbor.config, q_new):
-                        best_parent = neighbor
-                        best_cost = candidate_cost
-
-            # Create new node
-            new_node = self.OptimalNode(q_new, parent=best_parent, cost=best_cost)
+            # Create new node (initially with nearest as parent)
+            new_node = self.OptimalNode(
+                q_new,
+                parent=nearest_node,
+                d=d_new,
+                path=path[:-1],  # Intermediate points (excluding endpoint)
+                iteration=iteration
+            )
             self.nodes.append(new_node)
 
-            # Rewire neighbors through new node if beneficial
-            for neighbor in neighbors:
-                if neighbor is best_parent or neighbor is start_node:
+            # Check if goal reached
+            if do_goal and self.distance(q_new, goal) < EPSILON:
+                goal_node = new_node
+                goal_node.set_solution(True)
+                print(f"  RRT* found solution with cost {goal_node.cost:.3f} at iteration {iteration}")
+
+            # === REWIRING PHASE 1 ===
+            # Check if any neighbor is a better parent for new_node
+            for n in neighbors:
+                if n is nearest_node:
                     continue
-                edge_cost = np.linalg.norm(np.array(neighbor.config) - np.array(q_new))
-                candidate_cost = new_node.cost + edge_cost
-                if candidate_cost < neighbor.cost:
-                    if self.check_edge(q_new, neighbor.config):
-                        neighbor.rewire(new_node, candidate_cost)
+                d = self.distance(n.config, q_new)
+                if (n.cost + d) < new_node.cost:
+                    # Check edge collision
+                    ext_path = self.safe_path(self.extend(n.config, q_new))
+                    if len(ext_path) > 0 and self.distance(q_new, ext_path[-1]) < EPSILON:
+                        new_node.rewire(n, d, ext_path[:-1], iteration=iteration)
 
-            # Check if goal is reached
-            dist_to_goal = np.linalg.norm(np.array(q_new) - np.array(goal))
-            if dist_to_goal < EPSILON:
-                if self.check_edge(q_new, goal):
-                    total_cost = new_node.cost + dist_to_goal
-                    if goal_node is None or total_cost < goal_node.cost + np.linalg.norm(
-                            np.array(goal_node.config) - np.array(goal)):
-                        goal_node = new_node
-                        print(f"  RRT* found path with cost {total_cost:.3f} at iteration {it+1}")
+            # === REWIRING PHASE 2 ===
+            # Check if new_node is a better parent for any neighbor
+            for n in neighbors:
+                if n is new_node.parent or n is start_node:
+                    continue
+                d = self.distance(q_new, n.config)
+                if (new_node.cost + d) < n.cost:
+                    # Check edge collision
+                    ext_path = self.safe_path(self.extend(q_new, n.config))
+                    if len(ext_path) > 0 and self.distance(n.config, ext_path[-1]) < EPSILON:
+                        n.rewire(new_node, d, ext_path[:-1], iteration=iteration)
 
-            if it % 500 == 0 and it > 0:
-                print(f"  RRT* iteration {it}/{max_iter}, tree size: {len(self.nodes)}")
+            if iteration % 500 == 0:
+                cost_str = f"{goal_node.cost:.3f}" if goal_node else "N/A"
+                print(f"  RRT* iteration {iteration}/{max_iter}, tree size: {len(self.nodes)}, best cost: {cost_str}")
 
         # Return path
         if goal_node is not None:
             path = goal_node.retrace()
-            # Add actual goal if not already at goal
-            if np.linalg.norm(np.array(path[-1]) - np.array(goal)) > 1e-6:
-                path.append(goal)
-            total_cost = goal_node.cost + np.linalg.norm(np.array(goal_node.config) - np.array(goal))
-            print(f"RRT*: Best path found with {len(path)} waypoints, cost: {total_cost:.3f}")
+            print(f"RRT*: Best path found with {len(path)} waypoints, cost: {goal_node.cost:.3f}")
             return path
 
         print("RRT*: No path found")
@@ -499,9 +582,12 @@ class RRTStarPlanner(BasePlanner):
             if node.parent is not None:
                 p1 = node.parent.config
                 p2 = node.config
+                # Draw solution path in green, others in blue
+                color = [0, 1, 0] if node.solution else [0.5, 0.5, 1]
+                width = 2 if node.solution else 1
                 p.addUserDebugLine([p1[0], p1[1], 0.1],
                                    [p2[0], p2[1], 0.1],
-                                   [0.5, 0.5, 1], lineWidth=1, lifeTime=0)
+                                   color, lineWidth=width, lifeTime=0)
 
     def draw_path(self, path):
         """Visualize the path in PyBullet."""
