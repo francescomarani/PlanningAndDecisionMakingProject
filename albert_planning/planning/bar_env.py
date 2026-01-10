@@ -23,11 +23,18 @@ class DynamicObstacle:
         self.position: np.ndarray = np.zeros(2)  # (x, y)
         self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
 
+    # Orientation for upright barstool (90 deg rotation around x-axis)
+    ORIENTATION = None  # Will be set on first use
+
     def spawn(self, position: Tuple[float, float], body_id: int,
               direction: Optional[Tuple[float, float]] = None):
         """Activate a pre-created obstacle body at position."""
         self.position = np.array(position)
         self.body_id = body_id
+
+        # Initialize orientation once
+        if DynamicObstacle.ORIENTATION is None:
+            DynamicObstacle.ORIENTATION = p.getQuaternionFromEuler([1.57, 0, 0])
 
         if direction is None:
             angle = random.uniform(0, 2 * np.pi)
@@ -37,11 +44,11 @@ class DynamicObstacle:
         dir_vec = dir_vec / (np.linalg.norm(dir_vec) + 1e-6)
         self.velocity = dir_vec * self.speed
 
-        # Move pre-created body to position
+        # Move pre-created body to position with correct orientation
         p.resetBasePositionAndOrientation(
             self.body_id,
             [self.position[0], self.position[1], 0.0],
-            [0, 0, 0, 1]
+            DynamicObstacle.ORIENTATION
         )
 
     def update(self, dt: float, bounds: Tuple[float, float, float, float], check_collision_fn) -> None:
@@ -76,7 +83,7 @@ class DynamicObstacle:
         p.resetBasePositionAndOrientation(
             self.body_id,
             [self.position[0], self.position[1], 0.0],
-            [0, 0, 0, 1]
+            DynamicObstacle.ORIENTATION
         )
 
     def remove(self):
@@ -625,7 +632,7 @@ class BarEnvironment(UrdfEnv):
     # DYNAMIC OBSTACLES
     # =========================================================================
 
-    MAX_DYNAMIC_OBSTACLES = 10  # Pre-create this many obstacle bodies
+    MAX_DYNAMIC_OBSTACLES = 5  # Pre-create this many obstacle bodies
 
     def _precreate_dynamic_obstacles(self) -> None:
         """Pre-create dynamic obstacle bodies (hidden underground) during init."""
@@ -638,11 +645,14 @@ class BarEnvironment(UrdfEnv):
         self._precreated_obstacle_bodies: List[int] = []
         self._precreated_obstacles_used: List[bool] = []
 
+        # Correct orientation for barstools (rotated 90 deg around x)
+        orientation = p.getQuaternionFromEuler([1.57, 0, 0])
+
         for i in range(self.MAX_DYNAMIC_OBSTACLES):
             body_id = p.loadURDF(
                 urdf_path,
                 [0, 0, -100],  # Hidden underground
-                [0, 0, 0, 1],
+                orientation,
                 useFixedBase=False
             )
             self._precreated_obstacle_bodies.append(body_id)
