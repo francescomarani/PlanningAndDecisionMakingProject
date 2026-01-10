@@ -15,14 +15,14 @@ class DynamicObstacle:
     and bounces off static obstacles/walls.
     """
 
-    def __init__(self, radius: float = 0.25, height: float = 1.0, speed: float = 0.4):
+    def __init__(self, radius: float = 0.25, height: float = 1.8, speed: float = 0.4):
         self.radius = radius
         self.height = height
         self.speed = speed
         self.body_id: Optional[int] = None
         self.position: np.ndarray = np.zeros(2)  # (x, y)
         self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
-        self.color = [0.9, 0.3, 0.1, 0.8]  # Red-orange
+        self.color = [1.0, 0.0, 0.0, 1.0]  # Bright red, full opacity
 
     def spawn(self, position: Tuple[float, float], direction: Optional[Tuple[float, float]] = None):
         """Spawn obstacle at position with random or specified direction."""
@@ -653,7 +653,7 @@ class BarEnvironment(UrdfEnv):
         print(f"\n=== Spawning {n_obstacles} dynamic obstacles ===")
 
         for i in range(n_obstacles):
-            obs = DynamicObstacle(radius=radius, height=1.0, speed=speed)
+            obs = DynamicObstacle(radius=radius, height=1.8, speed=speed)
             pos = self._find_free_position(radius, robot_id)
             if pos is not None:
                 obs.spawn(pos)
