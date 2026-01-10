@@ -71,7 +71,9 @@ Examples:
     parser.add_argument('--arm_global_planner', type=str, default='prm',
                        choices=['prm', 'rrt', 'rrt*'],
                        help='Global planner for arm (when arm_mode=tracker)')
-    
+    parser.add_argument('--visualize_tree', action='store_true',
+                       help='Visualize RRT/RRT* tree in real-time during planning')
+
     # Deprecated (kept for backward compatibility)
     parser.add_argument('--use_global_planner', action='store_true',
                        help='[DEPRECATED] Use --base_mode=tracker instead')
@@ -247,8 +249,15 @@ def setup_base_controller(args, env, robot, task):
         pos, quat = p.getBasePositionAndOrientation(robot._robot)
         current_pos = pos[:2]
         print(f"Current base position before planning: ({current_pos[0]:.2f}, {current_pos[1]:.2f})")
-        path = planner.find_path((current_pos[0], current_pos[1]), 
-                                (base_goal[0], base_goal[1]))
+
+        # For RRT/RRT*, pass visualize parameter for real-time tree visualization
+        if args.base_global_planner in ['rrt', 'rrt*']:
+            path = planner.find_path((current_pos[0], current_pos[1]),
+                                    (base_goal[0], base_goal[1]),
+                                    visualize=args.visualize_tree)
+        else:
+            path = planner.find_path((current_pos[0], current_pos[1]),
+                                    (base_goal[0], base_goal[1]))
         
         # Bring robot back to start
         #print(f"Teleporting robot to start position...")
