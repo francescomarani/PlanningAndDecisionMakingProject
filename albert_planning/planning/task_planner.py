@@ -293,6 +293,11 @@ class MobileManipulationTask:
             # Find path from current to target
             q_path = self.arm_planner.find_path(q_current, q_target)
             
+            
+            # Reset robot back to current config after planning
+            for i, jid in enumerate(self.arm_pb_idxs):
+                p.resetJointState(self.robot._robot, jid, q_current[i])
+            
             if q_path is None:
                 print("⚠️  Arm path not found, falling back to direct MPC")
         
@@ -311,9 +316,10 @@ class MobileManipulationTask:
                 # q_path = shortcut_arm_path(q_path, self.arm_planner, max_iterations=50)
                 
                 # Smooth
-                q_path = smooth_arm_path(q_path, num_points=smooth_points)
+                # q_path = smooth_arm_path(q_path, num_points=smooth_points)
                 
                 print(f"✓ Tracking processed path: {q_path.shape[0]} waypoints\n")
+                print("THE PATH IS:", q_path)
             else:
                 print(f"Tracking path without processing: {q_path.shape[0]} waypoints\n")
             
@@ -358,6 +364,7 @@ class MobileManipulationTask:
             
             # Check convergence
             ee_current = self.get_ee_pose()
+            
             print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
             ee_error = np.linalg.norm(ee_current - target_ee_pos)
 
@@ -395,21 +402,19 @@ class MobileManipulationTask:
         return ref_window
     
     def _ik_target(self, target_ee_pos: np.ndarray) -> Optional[np.ndarray]:
-        """
-        IK using PyBullet with proper limits and rest poses.
-        
-        Args:
-            target_ee_pos: [x, y, z] target position
-        
-        Returns:
-            q_target: (n_joints,) joint configuration or None
-        """
+        """IK with verification (without corrupting robot state)."""
         try:
             robot_id = self.robot._robot
-            arm_joints = self.arm_pb_idxs  # PyBullet joint IDs
+            arm_joints = self.arm_pb_idxs
             ee_link_idx = self.ee_link_idx
             
-            # 1. Get joint limits and ranges
+            # ✅ 1. SAVE current joint states
+            current_states = []
+            for jid in arm_joints:
+                state = p.getJointState(robot_id, jid)
+                current_states.append(state[0])  # position
+            
+            # 2. Get limits and rest poses
             lower_limits = []
             upper_limits = []
             joint_ranges = []
@@ -417,15 +422,12 @@ class MobileManipulationTask:
             
             for jid in arm_joints:
                 info = p.getJointInfo(robot_id, jid)
-                lo = info[8]
-                hi = info[9]
-                lower_limits.append(lo)
-                upper_limits.append(hi)
-                joint_ranges.append(hi - lo)
-                # Rest pose: current position
+                lower_limits.append(info[8])
+                upper_limits.append(info[9])
+                joint_ranges.append(info[9] - info[8])
                 rest_poses.append(p.getJointState(robot_id, jid)[0])
             
-            # 2. Call IK with limits
+            # 3. Call IK
             q_full = p.calculateInverseKinematics(
                 bodyUniqueId=robot_id,
                 endEffectorLinkIndex=ee_link_idx,
@@ -438,38 +440,40 @@ class MobileManipulationTask:
                 residualThreshold=1e-4
             )
             
-            # 3. Extract only the arm joints from full solution
-            # Find all non-fixed joints
-            dof_joints = []
-            for j in range(p.getNumJoints(robot_id)):
-                if p.getJointInfo(robot_id, j)[2] != p.JOINT_FIXED:
-                    dof_joints.append(j)
+            # 4. Extract solution
+            dof_joints = [j for j in range(p.getNumJoints(robot_id)) 
+                        if p.getJointInfo(robot_id, j)[2] != p.JOINT_FIXED]
             
-            # Map: arm_joint_id -> position in q_full
-            q_solution = []
-            for arm_jid in arm_joints:
-                idx_in_dof = dof_joints.index(arm_jid)
-                q_solution.append(q_full[idx_in_dof])
+            q_solution = np.array([q_full[dof_joints.index(jid)] for jid in arm_joints])
             
-            q_solution = np.array(q_solution)
+            # ✅ 5. VERIFY without permanently changing state
+            # Temporarily set to solution
+            for jid, q in zip(arm_joints, q_solution):
+                p.resetJointState(robot_id, jid, q)
             
-            # 4. Verify solution
-            # for i, (jid, q) in enumerate(zip(arm_joints, q_solution)):
-            #     p.resetJointState(robot_id, jid, q)
-            # 
-            # link_state = p.getLinkState(robot_id, ee_link_idx)
-            # ee_achieved = np.array(link_state[0])
-            # error = np.linalg.norm(ee_achieved - target_ee_pos)
-            # 
-            # if error > 0.05:  # 5cm tolerance
-            #     print(f"⚠ IK solution inaccurate (error: {error*1000:.1f}mm)")
+            # Check achieved position
+            link_state = p.getLinkState(robot_id, ee_link_idx)
+            ee_achieved = np.array(link_state[0])
+            print(f"  IK achieved EE position: {ee_achieved}")
+            error_mm = np.linalg.norm(ee_achieved - target_ee_pos) * 1000
+            
+            # ✅ 6. RESTORE original state
+            for jid, q_original in zip(arm_joints, current_states):
+                p.resetJointState(robot_id, jid, q_original)
+            
+            # 7. Check if solution is acceptable
+            if error_mm > 25.0:  # 25mm threshold
+                print(f"  ✗ IK error too large: {error_mm:.1f}mm")
+            
+            if error_mm > 1.0:
+                print(f"  IK error: {error_mm:.1f}mm")
             
             return q_solution
             
         except Exception as e:
             print(f"⚠ IK failed: {e}")
             return None
-    
+        
     def execute_smooth_transition(self, delay_steps: int = 10) -> None:
         """
         Smooth transition between base and arm motion.
@@ -509,6 +513,7 @@ class MobileManipulationTask:
         print("\n" + "="*70)
         print("MOBILE MANIPULATION TASK")
         print("="*70)
+        
         
         # Phase 1: Base motion
         base_goal = self.compute_base_goal_from_target(target_pos, approach_dist)

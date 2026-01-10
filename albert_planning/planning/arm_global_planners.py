@@ -171,41 +171,77 @@ class ArmPRMPlanner(ArmBasePlanner):
         self.samples.append(q_goal.copy())
         self.graph[goal_idx] = []
         
-        # Connect to nearest neighbors
+        # ✅ FIX #1: Connect to nearest neighbors WITHOUT distance threshold
+        print("\n=== Connecting start/goal to roadmap ===")
         for pt, idx in [(q_start, start_idx), (q_goal, goal_idx)]:
             distances, indices = self.kdtree.query(pt, k=15)
+            
+            connected_count = 0
             for j, d in zip(indices, distances):
-                if d < 1.0 and self.check_edge(pt, self.samples[j]):
+                # Remove threshold - just check collision
+                if self.check_edge(pt, self.samples[j]):
                     self.graph[idx].append(j)
                     self.graph[j].append(idx)
+                    connected_count += 1
+                    
+                    # Stop after finding enough connections
+                    if connected_count >= 5:
+                        break
+            
+            node_name = "Start" if idx == start_idx else "Goal"
+            print(f"  {node_name}: nearest_dist={distances[0]:.3f}, connected={connected_count}")
+            
+            if connected_count == 0:
+                print(f"  ⚠️ {node_name} could not connect to roadmap!")
+                return None
         
-        # A* search
+        # A* with proper g_score tracking
         def heuristic(i):
             return self.distance(self.samples[i], q_goal)
         
-        queue = [(heuristic(start_idx), start_idx, [])]
+        # Track g_score efficiently
+        g_score = {start_idx: 0.0}
+        came_from = {}
+        
+        # Priority queue: (f_score, node)
+        queue = [(heuristic(start_idx), start_idx)]
         visited = set()
         
         while queue:
-            f_cost, curr, path = heapq.heappop(queue)
+            f_cost, curr = heapq.heappop(queue)
             
             if curr in visited:
                 continue
             visited.add(curr)
             
-            path = path + [self.samples[curr]]
-            
+            # Check if goal reached
             if curr == goal_idx:
+                # Reconstruct path
+                path = []
+                node = goal_idx
+                while node in came_from:
+                    path.append(self.samples[node])
+                    node = came_from[node]
+                path.append(self.samples[start_idx])
+                path = path[::-1]
+                
                 print(f"✓ Arm path found: {len(path)} waypoints")
-                return np.array(path)  # (T, n_joints)
+                return np.array(path)
             
+            # Explore neighbors
             for neighbor in self.graph.get(curr, []):
-                if neighbor not in visited:
-                    g_cost = sum(self.distance(path[i], path[i+1]) 
-                               for i in range(len(path)-1))
-                    g_cost += self.distance(self.samples[curr], self.samples[neighbor])
-                    f_cost = g_cost + heuristic(neighbor)
-                    heapq.heappush(queue, (f_cost, neighbor, path))
+                if neighbor in visited:
+                    continue
+                
+                edge_cost = self.distance(self.samples[curr], self.samples[neighbor])
+                tentative_g_score = g_score[curr] + edge_cost
+                
+                # Only update if this path is better
+                if neighbor not in g_score or tentative_g_score < g_score[neighbor]:
+                    came_from[neighbor] = curr
+                    g_score[neighbor] = tentative_g_score
+                    f_score = tentative_g_score + heuristic(neighbor)
+                    heapq.heappush(queue, (f_score, neighbor))
         
         print("⚠ No arm path found")
         return None
@@ -238,6 +274,9 @@ class ArmRRTPlanner(ArmBasePlanner):
         """RRT planning in joint space."""
         if not self.is_free(q_start) or not self.is_free(q_goal):
             return None
+        
+        for i, pb_idx in enumerate(self.arm_pb_idxs):
+            p.resetJointState(self.robot._robot, pb_idx, q_start[i])
         
         print(f"\nArm RRT: Planning with max_iter={max_iter}...")
         
