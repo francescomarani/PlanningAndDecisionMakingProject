@@ -39,15 +39,8 @@ class DynamicObstacle:
         if self.body_id is not None:
             p.removeBody(self.body_id)
 
-        # Create collision and visual shapes
         collision_shape = p.createCollisionShape(p.GEOM_CYLINDER, radius=self.radius, height=self.height)
-        visual_shape = p.createVisualShape(
-            p.GEOM_CYLINDER,
-            radius=self.radius,
-            length=self.height,
-            rgbaColor=self.color,
-            specularColor=[0.5, 0.5, 0.5]
-        )
+        visual_shape = p.createVisualShape(p.GEOM_CYLINDER, radius=self.radius, length=self.height, rgbaColor=self.color)
 
         self.body_id = p.createMultiBody(
             baseMass=0,
@@ -55,9 +48,6 @@ class DynamicObstacle:
             baseVisualShapeIndex=visual_shape,
             basePosition=[self.position[0], self.position[1], self.height / 2]
         )
-
-        # Force visual color update (fixes rendering issues in some PyBullet versions)
-        p.changeVisualShape(self.body_id, -1, rgbaColor=self.color)
 
     def update(self, dt: float, bounds: Tuple[float, float, float, float], check_collision_fn) -> None:
         """Update position, bounce off walls and static obstacles."""
