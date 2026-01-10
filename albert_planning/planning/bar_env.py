@@ -632,7 +632,7 @@ class BarEnvironment(UrdfEnv):
     # DYNAMIC OBSTACLES
     # =========================================================================
 
-    MAX_DYNAMIC_OBSTACLES = 5  # Pre-create this many obstacle bodies
+    MAX_DYNAMIC_OBSTACLES = 3  # Pre-create this many obstacle bodies
 
     def _precreate_dynamic_obstacles(self) -> None:
         """Pre-create dynamic obstacle bodies (hidden underground) during init."""
@@ -649,9 +649,10 @@ class BarEnvironment(UrdfEnv):
         orientation = p.getQuaternionFromEuler([1.57, 0, 0])
 
         for i in range(self.MAX_DYNAMIC_OBSTACLES):
+            # Spread bodies far apart to avoid interference
             body_id = p.loadURDF(
                 urdf_path,
-                [0, 0, -100],  # Hidden underground
+                [100 + i * 10, 100 + i * 10, -50],  # Far away and spread out
                 orientation,
                 useFixedBase=False
             )
