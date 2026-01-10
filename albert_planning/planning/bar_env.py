@@ -1,10 +1,98 @@
 import numpy as np
 import pybullet as p
 import os
-from typing import List, Optional
+import random
+from typing import List, Optional, Tuple
 from urdfenvs.urdf_common.generic_robot import GenericRobot
 from urdfenvs.urdf_common.urdf_env import UrdfEnv
 from mpscenes.obstacles.box_obstacle import BoxObstacle
+
+
+class DynamicObstacle:
+    """
+    A dynamic obstacle (cylinder) that moves at constant velocity.
+    Spawns in a free position, moves in a random direction,
+    and bounces off static obstacles/walls.
+    """
+
+    def __init__(self, radius: float = 0.25, height: float = 1.0, speed: float = 0.4):
+        self.radius = radius
+        self.height = height
+        self.speed = speed
+        self.body_id: Optional[int] = None
+        self.position: np.ndarray = np.zeros(2)  # (x, y)
+        self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
+        self.color = [0.9, 0.3, 0.1, 0.8]  # Red-orange
+
+    def spawn(self, position: Tuple[float, float], direction: Optional[Tuple[float, float]] = None):
+        """Spawn obstacle at position with random or specified direction."""
+        self.position = np.array(position)
+
+        if direction is None:
+            angle = random.uniform(0, 2 * np.pi)
+            direction = (np.cos(angle), np.sin(angle))
+
+        dir_vec = np.array(direction)
+        dir_vec = dir_vec / (np.linalg.norm(dir_vec) + 1e-6)
+        self.velocity = dir_vec * self.speed
+
+        if self.body_id is not None:
+            p.removeBody(self.body_id)
+
+        collision_shape = p.createCollisionShape(p.GEOM_CYLINDER, radius=self.radius, height=self.height)
+        visual_shape = p.createVisualShape(p.GEOM_CYLINDER, radius=self.radius, length=self.height, rgbaColor=self.color)
+
+        self.body_id = p.createMultiBody(
+            baseMass=0,
+            baseCollisionShapeIndex=collision_shape,
+            baseVisualShapeIndex=visual_shape,
+            basePosition=[self.position[0], self.position[1], self.height / 2]
+        )
+
+    def update(self, dt: float, bounds: Tuple[float, float, float, float], check_collision_fn) -> None:
+        """Update position, bounce off walls and static obstacles."""
+        if self.body_id is None:
+            return
+
+        x_min, x_max, y_min, y_max = bounds
+        new_pos = self.position + self.velocity * dt
+
+        # Bounce on walls
+        if new_pos[0] - self.radius < x_min:
+            new_pos[0] = x_min + self.radius
+            self.velocity[0] = abs(self.velocity[0])
+        elif new_pos[0] + self.radius > x_max:
+            new_pos[0] = x_max - self.radius
+            self.velocity[0] = -abs(self.velocity[0])
+
+        if new_pos[1] - self.radius < y_min:
+            new_pos[1] = y_min + self.radius
+            self.velocity[1] = abs(self.velocity[1])
+        elif new_pos[1] + self.radius > y_max:
+            new_pos[1] = y_max - self.radius
+            self.velocity[1] = -abs(self.velocity[1])
+
+        # Bounce on static obstacles
+        if check_collision_fn(new_pos[0], new_pos[1], self.radius, exclude_body=self.body_id):
+            self.velocity = -self.velocity
+        else:
+            self.position = new_pos
+
+        p.resetBasePositionAndOrientation(
+            self.body_id,
+            [self.position[0], self.position[1], self.height / 2],
+            [0, 0, 0, 1]
+        )
+
+    def remove(self):
+        """Remove obstacle from simulation."""
+        if self.body_id is not None:
+            p.removeBody(self.body_id)
+            self.body_id = None
+
+    def get_state(self) -> Tuple[np.ndarray, np.ndarray, float]:
+        """Return (position, velocity, radius)."""
+        return self.position.copy(), self.velocity.copy(), self.radius
 
 
 class BarEnvironment(UrdfEnv):
@@ -524,13 +612,120 @@ class BarEnvironment(UrdfEnv):
     def get_furniture_count(self) -> dict:
         """
         Get count of furniture items in the scene.
-        
+
         Returns
         -------
         dict
             Dictionary with counts for each furniture category
         """
         return {
-            category: len(body_ids) 
+            category: len(body_ids)
             for category, body_ids in self.furniture_bodies.items()
         }
+
+    # =========================================================================
+    # DYNAMIC OBSTACLES
+    # =========================================================================
+
+    def spawn_dynamic_obstacles(self, n_obstacles: int = 3, speed: float = 0.4,
+                                 radius: float = 0.25, robot_id: Optional[int] = None) -> None:
+        """
+        Spawn dynamic obstacles in free positions.
+
+        Args:
+            n_obstacles: Number of obstacles to spawn
+            speed: Movement speed [m/s]
+            radius: Obstacle radius [m]
+            robot_id: Robot body ID to avoid when spawning
+        """
+        self.dynamic_obstacles: List[DynamicObstacle] = []
+        self._dynamic_obs_robot_id = robot_id
+
+        # World bounds (with margin)
+        margin = 1.0
+        self._dynamic_obs_bounds = (
+            -self.ROOM_SIZE_VERT / 2 + margin,
+            self.ROOM_SIZE_VERT / 2 - margin,
+            -self.ROOM_SIZE_HORIZ / 2 + margin,
+            self.ROOM_SIZE_HORIZ / 2 - margin
+        )
+
+        print(f"\n=== Spawning {n_obstacles} dynamic obstacles ===")
+
+        for i in range(n_obstacles):
+            obs = DynamicObstacle(radius=radius, height=1.0, speed=speed)
+            pos = self._find_free_position(radius, robot_id)
+            if pos is not None:
+                obs.spawn(pos)
+                self.dynamic_obstacles.append(obs)
+                print(f"  Obstacle {i+1}: pos=({pos[0]:.2f}, {pos[1]:.2f}), "
+                      f"vel=({obs.velocity[0]:.2f}, {obs.velocity[1]:.2f})")
+            else:
+                print(f"  Obstacle {i+1}: Could not find free position, skipped")
+
+        print(f"  Total spawned: {len(self.dynamic_obstacles)}")
+
+    def _find_free_position(self, radius: float, robot_id: Optional[int],
+                            max_attempts: int = 100) -> Optional[Tuple[float, float]]:
+        """Find a free position for spawning."""
+        x_min, x_max, y_min, y_max = self._dynamic_obs_bounds
+
+        for _ in range(max_attempts):
+            x = random.uniform(x_min, x_max)
+            y = random.uniform(y_min, y_max)
+            if not self._check_position_collision(x, y, radius, robot_id):
+                return (x, y)
+        return None
+
+    def _check_position_collision(self, x: float, y: float, radius: float,
+                                   exclude_body: Optional[int] = None) -> bool:
+        """Check if position collides with static obstacles."""
+        aabb_min = [x - radius, y - radius, 0.1]
+        aabb_max = [x + radius, y + radius, 1.5]
+
+        overlaps = p.getOverlappingObjects(aabb_min, aabb_max)
+        if overlaps:
+            for body_id, _ in overlaps:
+                if exclude_body is not None and body_id == exclude_body:
+                    continue
+                if self._dynamic_obs_robot_id is not None and body_id == self._dynamic_obs_robot_id:
+                    continue
+                try:
+                    body_name = p.getBodyInfo(body_id)[1].decode('utf-8')
+                    if "floor" not in body_name.lower() and "plane" not in body_name.lower():
+                        return True
+                except:
+                    return True
+        return False
+
+    def update_dynamic_obstacles(self) -> None:
+        """Update all dynamic obstacles (call each simulation step)."""
+        if not hasattr(self, 'dynamic_obstacles') or not self.dynamic_obstacles:
+            return
+
+        for obs in self.dynamic_obstacles:
+            obs.update(self._dt, self._dynamic_obs_bounds, self._check_position_collision)
+
+    def get_dynamic_obstacles_state(self) -> List[Tuple[np.ndarray, np.ndarray, float]]:
+        """
+        Get state of all dynamic obstacles for MPC.
+
+        Returns:
+            List of (position, velocity, radius) tuples
+        """
+        if not hasattr(self, 'dynamic_obstacles') or not self.dynamic_obstacles:
+            return []
+        return [obs.get_state() for obs in self.dynamic_obstacles]
+
+    def remove_dynamic_obstacles(self) -> None:
+        """Remove all dynamic obstacles."""
+        if hasattr(self, 'dynamic_obstacles'):
+            for obs in self.dynamic_obstacles:
+                obs.remove()
+            self.dynamic_obstacles = []
+            print("Removed all dynamic obstacles")
+
+    def step(self, action):
+        """Override step to update dynamic obstacles automatically."""
+        self.update_dynamic_obstacles()
+        return super().step(action)
