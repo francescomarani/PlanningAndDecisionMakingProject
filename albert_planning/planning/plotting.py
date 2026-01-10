@@ -79,9 +79,28 @@ def plot_base_results(history: BaseHistory, obstacles: List = None,
     # ============= 2D Trajectory =============
     ax_traj = fig.add_subplot(gs[:2, :2])
     
+    # Obstacles (draw first so they're in background)
+    if obstacles:
+        for i, obs in enumerate(obstacles):
+            if 'pos' in obs and 'size' in obs:
+                rect = Rectangle(
+                    (obs['pos'][0] - obs['size'][0]/2, obs['pos'][1] - obs['size'][1]/2),
+                    obs['size'][0], obs['size'][1],
+                    facecolor='red', alpha=0.4, edgecolor='darkred',
+                    linewidth=3, linestyle='--',
+                    label='Obstacles' if i == 0 else '',
+                    zorder=1  # Behind trajectory
+                )
+                ax_traj.add_patch(rect)
+                
+                # Add obstacle label
+                ax_traj.text(obs['pos'][0], obs['pos'][1], f'Obs{i+1}',
+                           ha='center', va='center', fontsize=9, 
+                           fontweight='bold', color='darkred')
+    
     # Plot trajectory
     ax_traj.plot(history.positions[:, 0], history.positions[:, 1], 
-                'b-', linewidth=2.5, label='Actual trajectory', alpha=0.8)
+                'b-', linewidth=2.5, label='Actual trajectory', alpha=0.8, zorder=3)
     
     # Global path if available
     if history.global_path is not None:
@@ -225,6 +244,7 @@ def plot_base_results(history: BaseHistory, obstacles: List = None,
 
 def plot_arm_results(history: ArmHistory, robot, arm_pb_idxs: List[int],
                     joint_names: List[str] = None, 
+                    obstacles: List = None,
                     save_path: str = 'arm_results.png'):
     """
     Plot comprehensive arm motion results with 3D EE trajectory.
@@ -234,6 +254,7 @@ def plot_arm_results(history: ArmHistory, robot, arm_pb_idxs: List[int],
         robot: Robot instance for FK computation
         arm_pb_idxs: PyBullet joint indices
         joint_names: List of joint names (optional)
+        obstacles: List of obstacle dicts with 'pos' and 'size' (optional)
         save_path: Path to save figure
     """
     T = len(history.time)
@@ -274,6 +295,68 @@ def plot_arm_results(history: ArmHistory, robot, arm_pb_idxs: List[int],
     y_sphere = history.ee_target[1] + radius * np.sin(u) * np.sin(v)
     z_sphere = history.ee_target[2] + radius * np.cos(v)
     ax_3d.plot_surface(x_sphere, y_sphere, z_sphere, alpha=0.15, color='red')
+    
+    # ✅ Add 3D obstacles (vertical boxes from ground to ceiling)
+    if obstacles:
+        for i, obs in enumerate(obstacles):
+            if 'pos' in obs and 'size' in obs:
+                # Obstacle dimensions
+                x_min = obs['pos'][0] - obs['size'][0]/2
+                x_max = obs['pos'][0] + obs['size'][0]/2
+                y_min = obs['pos'][1] - obs['size'][1]/2
+                y_max = obs['pos'][1] + obs['size'][1]/2
+                z_min = 0.0  # Ground
+                z_max = 1.5  # Height (adjust based on workspace)
+                
+                # Draw box wireframe
+                # Bottom face
+                ax_3d.plot([x_min, x_max], [y_min, y_min], [z_min, z_min], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_max, x_max], [y_min, y_max], [z_min, z_min], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_max, x_min], [y_max, y_max], [z_min, z_min], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_min, x_min], [y_max, y_min], [z_min, z_min], 'r-', linewidth=2, alpha=0.7)
+                
+                # Top face
+                ax_3d.plot([x_min, x_max], [y_min, y_min], [z_max, z_max], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_max, x_max], [y_min, y_max], [z_max, z_max], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_max, x_min], [y_max, y_max], [z_max, z_max], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_min, x_min], [y_max, y_min], [z_max, z_max], 'r-', linewidth=2, alpha=0.7)
+                
+                # Vertical edges
+                ax_3d.plot([x_min, x_min], [y_min, y_min], [z_min, z_max], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_max, x_max], [y_min, y_min], [z_min, z_max], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_max, x_max], [y_max, y_max], [z_min, z_max], 'r-', linewidth=2, alpha=0.7)
+                ax_3d.plot([x_min, x_min], [y_max, y_max], [z_min, z_max], 'r-', linewidth=2, alpha=0.7)
+                
+                # Fill faces with transparency
+                from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+                
+                # Front face
+                verts_front = [[x_min, y_min, z_min], [x_max, y_min, z_min],
+                              [x_max, y_min, z_max], [x_min, y_min, z_max]]
+                ax_3d.add_collection3d(Poly3DCollection([verts_front], alpha=0.2, 
+                                                        facecolor='red', edgecolor='none'))
+                
+                # Back face
+                verts_back = [[x_min, y_max, z_min], [x_max, y_max, z_min],
+                             [x_max, y_max, z_max], [x_min, y_max, z_max]]
+                ax_3d.add_collection3d(Poly3DCollection([verts_back], alpha=0.2,
+                                                        facecolor='red', edgecolor='none'))
+                
+                # Left face
+                verts_left = [[x_min, y_min, z_min], [x_min, y_max, z_min],
+                             [x_min, y_max, z_max], [x_min, y_min, z_max]]
+                ax_3d.add_collection3d(Poly3DCollection([verts_left], alpha=0.2,
+                                                        facecolor='red', edgecolor='none'))
+                
+                # Right face
+                verts_right = [[x_max, y_min, z_min], [x_max, y_max, z_min],
+                              [x_max, y_max, z_max], [x_max, y_min, z_max]]
+                ax_3d.add_collection3d(Poly3DCollection([verts_right], alpha=0.2,
+                                                        facecolor='red', edgecolor='none'))
+                
+                # Add label
+                ax_3d.text(obs['pos'][0], obs['pos'][1], z_max + 0.1,
+                          f'Obs{i+1}', fontsize=9, color='darkred', fontweight='bold')
     
     ax_3d.set_xlabel('X [m]', fontsize=11)
     ax_3d.set_ylabel('Y [m]', fontsize=11)
@@ -427,12 +510,31 @@ def plot_full_task(task_history: TaskHistory, save_path: str = 'task_results.png
     # ============= Combined 2D Trajectory (Base + Target) =============
     ax_combined = fig.add_subplot(gs[:, :2])
     
+    # Obstacles (draw first for background)
+    if task_history.obstacles:
+        for i, obs in enumerate(task_history.obstacles):
+            if 'pos' in obs and 'size' in obs:
+                rect = Rectangle(
+                    (obs['pos'][0] - obs['size'][0]/2, obs['pos'][1] - obs['size'][1]/2),
+                    obs['size'][0], obs['size'][1],
+                    facecolor='red', alpha=0.4, edgecolor='darkred',
+                    linewidth=3, linestyle='--',
+                    label='Obstacles' if i == 0 else '',
+                    zorder=1
+                )
+                ax_combined.add_patch(rect)
+                
+                # Add obstacle label
+                ax_combined.text(obs['pos'][0], obs['pos'][1], f'Obs{i+1}',
+                               ha='center', va='center', fontsize=9,
+                               fontweight='bold', color='darkred')
+    
+    # Base trajectory (draw after obstacles)
     if task_history.base is not None:
         base_hist = task_history.base
         
-        # Base trajectory
         ax_combined.plot(base_hist.positions[:, 0], base_hist.positions[:, 1],
-                        'b-', linewidth=2.5, label='Base trajectory', alpha=0.8)
+                        'b-', linewidth=2.5, label='Base trajectory', alpha=0.8, zorder=3)
         
         # Base start/end
         ax_combined.scatter(base_hist.positions[0, 0], base_hist.positions[0, 1],
@@ -449,17 +551,6 @@ def plot_full_task(task_history: TaskHistory, save_path: str = 'task_results.png
         ax_combined.scatter(arm_hist.ee_target[0], arm_hist.ee_target[1],
                            color='red', s=300, marker='*', edgecolors='darkred',
                            linewidths=2, label='EE target (XY)', zorder=10)
-    
-    # Obstacles
-    if task_history.obstacles:
-        for obs in task_history.obstacles:
-            if 'pos' in obs and 'size' in obs:
-                rect = Rectangle((obs['pos'][0] - obs['size'][0]/2,
-                                obs['pos'][1] - obs['size'][1]/2),
-                               obs['size'][0], obs['size'][1],
-                               facecolor='red', alpha=0.3, edgecolor='darkred',
-                               linewidth=2, label='Obstacle' if obs == task_history.obstacles[0] else '')
-                ax_combined.add_patch(rect)
     
     ax_combined.set_xlabel('X [m]', fontsize=12)
     ax_combined.set_ylabel('Y [m]', fontsize=12)

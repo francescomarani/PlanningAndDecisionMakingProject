@@ -169,7 +169,7 @@ class MobileManipulationTask:
                 from global_planners import shortcut_path, smooth_path
                 
                 print("Processing path...")
-                smooth_points = self.config.get('smooth_points', 100)
+                smooth_points = self.config.get('smooth_points', 50)
                 
                 # Shortcut
                 # path = shortcut_path(path, self.base_planner, max_iterations=50)
@@ -288,7 +288,7 @@ class MobileManipulationTask:
         
         return ref_window
     
-    def execute_arm_motion(self, target_ee_pos: np.ndarray, max_steps: int = 300,
+    def execute_arm_motion(self, target_ee_pos: np.ndarray, max_steps: int = 150,
                           tolerance: float = 0.01, q_path: Optional[np.ndarray] = None) -> bool:
         """
         Execute arm motion to reach target end-effector position.
