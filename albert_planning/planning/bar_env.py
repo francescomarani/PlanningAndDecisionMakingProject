@@ -218,8 +218,8 @@ class BarEnvironment(UrdfEnv):
         # Always load visual furniture
         self._load_furniture()
 
-        # Pre-create dynamic obstacle bodies (hidden underground)
-        self._precreate_dynamic_obstacles()
+        # NOTE: Pre-creation disabled - causes robot visibility issues
+        # self._precreate_dynamic_obstacles()
 
         print("=" * 50)
         print("Bar Environment setup complete!")
@@ -672,6 +672,12 @@ class BarEnvironment(UrdfEnv):
             radius: Obstacle radius [m]
             robot_id: Robot body ID to avoid when spawning
         """
+        from pathlib import Path
+        THIS_FILE = Path(__file__).resolve()
+        PROJECT_ROOT = THIS_FILE.parents[1]
+        urdf_path = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
+        orientation = p.getQuaternionFromEuler([1.57, 0, 0])
+
         self.dynamic_obstacles: List[DynamicObstacle] = []
         self._dynamic_obs_robot_id = robot_id
 
@@ -684,24 +690,23 @@ class BarEnvironment(UrdfEnv):
             self.ROOM_SIZE_HORIZ / 2 - margin
         )
 
-        n_obstacles = min(n_obstacles, self.MAX_DYNAMIC_OBSTACLES)
         print(f"\n=== Spawning {n_obstacles} dynamic obstacles ===")
+        print(f"  (Note: obstacles visible in wireframe mode - press 'w')")
 
-        spawned = 0
         for i in range(n_obstacles):
-            if spawned >= len(self._precreated_obstacle_bodies):
-                print(f"  No more pre-created bodies available")
-                break
-
             pos = self._find_free_position(radius, robot_id)
             if pos is not None:
-                # Get a pre-created body
-                body_id = self._precreated_obstacle_bodies[spawned]
+                # Load URDF directly (won't be visible in normal mode, but works in wireframe)
+                body_id = p.loadURDF(
+                    urdf_path,
+                    [pos[0], pos[1], 0.0],
+                    orientation,
+                    useFixedBase=False
+                )
 
                 obs = DynamicObstacle(radius=radius, height=1.8, speed=speed)
                 obs.spawn(pos, body_id)
                 self.dynamic_obstacles.append(obs)
-                spawned += 1
 
                 print(f"  Obstacle {i+1}: pos=({pos[0]:.2f}, {pos[1]:.2f}), "
                       f"vel=({obs.velocity[0]:.2f}, {obs.velocity[1]:.2f})")
