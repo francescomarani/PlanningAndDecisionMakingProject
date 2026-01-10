@@ -57,6 +57,9 @@ class DynamicObstacle:
             useFixedBase=False
         )
 
+        # Force visual data sync
+        p.syncBodyInfo(self.body_id)
+
     def update(self, dt: float, bounds: Tuple[float, float, float, float], check_collision_fn) -> None:
         """Update position, bounce off walls and static obstacles."""
         if self.body_id is None:
