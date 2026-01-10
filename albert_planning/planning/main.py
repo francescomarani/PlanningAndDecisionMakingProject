@@ -105,6 +105,14 @@ Examples:
     parser.add_argument('--arm_max_steps', type=int, default=300, help='Arm max steps')
     parser.add_argument('--base_tolerance', type=float, default=0.2, help='Base position tolerance [m]')
     parser.add_argument('--arm_tolerance', type=float, default=0.01, help='Arm EE tolerance [m]')
+
+    # Dynamic obstacles
+    parser.add_argument('--dynamic_obstacles', type=int, default=0,
+                       help='Number of dynamic obstacles to spawn (0 = disabled)')
+    parser.add_argument('--dynamic_obs_speed', type=float, default=0.4,
+                       help='Speed of dynamic obstacles [m/s]')
+    parser.add_argument('--dynamic_obs_radius', type=float, default=0.25,
+                       help='Radius of dynamic obstacles [m]')
     
     args = parser.parse_args()
     
@@ -188,11 +196,23 @@ def setup_environment(args):
             facing_direction='-y',
         )
     ]
-    
+
     env = BarEnvironment(dt=args.dt, robots=robots, render=args.render)
     ob, info = env.reset(
         pos=np.array([-4.0, 8.0, 0.2, 0.0, 0.0, 0.0, -1.5, 0.0, 1.8, 0.5])
     )
+
+    # Spawn dynamic obstacles if requested
+    if args.dynamic_obstacles > 0:
+        robot_id = robots[0]._robot
+        env.spawn_dynamic_obstacles(
+            n_obstacles=args.dynamic_obstacles,
+            speed=args.dynamic_obs_speed,
+            radius=args.dynamic_obs_radius,
+            robot_id=robot_id
+        )
+        print(f"\n  Spawned {args.dynamic_obstacles} dynamic obstacles (speed={args.dynamic_obs_speed} m/s)")
+
     return env, robots[0], ob
 
 
