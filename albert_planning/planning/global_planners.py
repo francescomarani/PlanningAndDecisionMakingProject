@@ -209,8 +209,7 @@ class RRTPlanner(BasePlanner):
         return (float(new_pos[0]), float(new_pos[1]))
 
     def find_path(self, start: Tuple, goal: Tuple,
-                  max_iter: int = 2000, goal_bias: float = 0.1,
-                  visualize: bool = False) -> List[Tuple]:
+                  max_iter: int = 2000, goal_bias: float = 0.1) -> List[Tuple]:
         """
         Find path from start to goal using RRT.
 
@@ -219,7 +218,6 @@ class RRTPlanner(BasePlanner):
             goal: Goal position (x, y)
             max_iter: Maximum iterations
             goal_bias: Probability of sampling goal directly
-            visualize: If True, draw tree edges in real-time during planning
 
         Returns:
             List of (x, y) waypoints or empty list if no path found
@@ -236,7 +234,6 @@ class RRTPlanner(BasePlanner):
         # Initialize tree with start
         self.tree = [start]
         self.parents = {0: None}
-        self._debug_lines = []  # Store debug line IDs for cleanup
 
         for it in range(max_iter):
             # Sample: with goal_bias probability, sample goal directly
@@ -264,14 +261,6 @@ class RRTPlanner(BasePlanner):
             self.tree.append(q_new)
             self.parents[new_idx] = nearest_idx
 
-            # Real-time visualization: draw edge as it's added
-            if visualize:
-                line_id = p.addUserDebugLine(
-                    [q_near[0], q_near[1], 0.1],
-                    [q_new[0], q_new[1], 0.1],
-                    [0.5, 0.5, 1], lineWidth=1, lifeTime=0)
-                self._debug_lines.append(line_id)
-
             # Check if goal is reached
             dist_to_goal = np.linalg.norm(np.array(q_new) - np.array(goal))
             if dist_to_goal < self.step_size:
@@ -280,14 +269,6 @@ class RRTPlanner(BasePlanner):
                     goal_idx = len(self.tree)
                     self.tree.append(goal)
                     self.parents[goal_idx] = new_idx
-
-                    # Visualize final edge to goal
-                    if visualize:
-                        line_id = p.addUserDebugLine(
-                            [q_new[0], q_new[1], 0.1],
-                            [goal[0], goal[1], 0.1],
-                            [0.5, 0.5, 1], lineWidth=1, lifeTime=0)
-                        self._debug_lines.append(line_id)
 
                     # Reconstruct path
                     path = []
@@ -412,18 +393,8 @@ class RRTStarPlanner(BasePlanner):
         return min(radius * 2, self.step_size * 5)
 
     def find_path(self, start: Tuple, goal: Tuple,
-                  max_iter: int = 2000, goal_bias: float = 0.1,
-                  visualize: bool = False) -> List[Tuple]:
-        """Find optimal path using RRT*.
-
-        Args:
-            start: Start position (x, y)
-            goal: Goal position (x, y)
-            max_iter: Maximum iterations
-            goal_bias: Probability of sampling goal directly
-            visualize: If True, draw tree edges in real-time during planning
-                       (light blue for new edges, orange for rewired edges)
-        """
+                  max_iter: int = 2000, goal_bias: float = 0.1) -> List[Tuple]:
+        """Find optimal path using RRT*."""
         if not self.is_free(start):
             print("RRT*: Start position is obstructed!")
             return []
@@ -436,7 +407,6 @@ class RRTStarPlanner(BasePlanner):
         # Initialize with start node
         start_node = self.OptimalNode(start, parent=None, cost=0.0)
         self.nodes = [start_node]
-        self._debug_lines = []  # Store debug line IDs for cleanup
 
         goal_node = None  # Best node that reaches the goal
         EPSILON = self.step_size * 2  # Tolerance for goal reach
@@ -486,14 +456,6 @@ class RRTStarPlanner(BasePlanner):
             new_node = self.OptimalNode(q_new, parent=best_parent, cost=best_cost)
             self.nodes.append(new_node)
 
-            # Real-time visualization: draw edge from parent to new node
-            if visualize:
-                line_id = p.addUserDebugLine(
-                    [best_parent.config[0], best_parent.config[1], 0.1],
-                    [q_new[0], q_new[1], 0.1],
-                    [0.5, 0.5, 1], lineWidth=1, lifeTime=0)
-                self._debug_lines.append(line_id)
-
             # Rewire neighbors through new node if beneficial
             for neighbor in neighbors:
                 if neighbor is best_parent or neighbor is start_node:
@@ -503,13 +465,6 @@ class RRTStarPlanner(BasePlanner):
                 if candidate_cost < neighbor.cost:
                     if self.check_edge(q_new, neighbor.config):
                         neighbor.rewire(new_node, candidate_cost)
-                        # Visualize rewired edge in orange
-                        if visualize:
-                            line_id = p.addUserDebugLine(
-                                [q_new[0], q_new[1], 0.1],
-                                [neighbor.config[0], neighbor.config[1], 0.1],
-                                [1.0, 0.5, 0], lineWidth=1.5, lifeTime=0)
-                            self._debug_lines.append(line_id)
 
             # Check if goal is reached
             dist_to_goal = np.linalg.norm(np.array(q_new) - np.array(goal))
