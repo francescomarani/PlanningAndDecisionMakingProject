@@ -673,6 +673,9 @@ class BarEnvironment(UrdfEnv):
 
         print(f"  Total spawned: {len(self.dynamic_obstacles)}")
 
+        # Force rendering sync for newly added bodies
+        p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1)
+
     def _find_free_position(self, radius: float, robot_id: Optional[int],
                             max_attempts: int = 100) -> Optional[Tuple[float, float]]:
         """Find a free position for spawning."""
