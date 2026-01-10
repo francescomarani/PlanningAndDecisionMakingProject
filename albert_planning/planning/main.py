@@ -47,8 +47,8 @@ Examples:
     parser.add_argument('--render', action='store_true', default=True, help='Enable PyBullet rendering')
     
     # Task
-    parser.add_argument('--initial_x', type=float, default=0.0, help='Starting X position [m]')
-    parser.add_argument('--initial_y', type=float, default=0.0, help='Starting Y position [m]')
+    parser.add_argument('--initial_x', type=float, default=2.0, help='Starting X position [m]')
+    parser.add_argument('--initial_y', type=float, default=8.0, help='Starting Y position [m]')
     parser.add_argument('--initial_z', type=float, default=0.15, help='Starting Y position [m]')
     parser.add_argument('--initial_theta', type=float, default=2.0, help='Starting orientation [rad]')
     parser.add_argument('--target_x', type=float, default=-0.3, help='Target X position [m]')
@@ -432,6 +432,75 @@ def main():
         global_path=global_path,  # Pass base path
         arm_path=arm_path  # Pass arm path
     )
+    
+    # ✅ Generate plots
+    if success or True:
+        print("\n" + "="*70)
+        print("GENERATING PLOTS")
+        print("="*70)
+        
+        from plotting import (
+            plot_base_results, plot_arm_results, plot_full_task,
+            plot_roadmap, BaseHistory, ArmHistory, TaskHistory
+        )
+        
+        # Convert tracked data to history objects
+        if task.base_history['time']:
+            base_hist = BaseHistory(
+                time=np.array(task.base_history['time']),
+                positions=np.array(task.base_history['positions']),
+                controls=np.array(task.base_history['controls']),
+                goal=task.base_history['goal'],
+                global_path=task.base_history['global_path'],
+                mode=task.base_history['mode']
+            )
+            
+            # Get obstacles from environment
+            obstacles = getattr(env, 'obstacles', [])
+            
+            plot_base_results(base_hist, obstacles=obstacles, 
+                            save_path='base_results.png')
+        
+        if task.arm_history['time']:
+            arm_hist = ArmHistory(
+                time=np.array(task.arm_history['time']),
+                joint_positions=np.array(task.arm_history['joint_positions']),
+                joint_velocities=np.array(task.arm_history['joint_velocities']),
+                joint_accelerations=np.array(task.arm_history['joint_accelerations']),
+                ee_positions=np.array(task.arm_history['ee_positions']),
+                ee_target=task.arm_history['ee_target'],
+                ee_start=task.arm_history['ee_start'],
+                q_target=task.arm_history['q_target'],
+                global_path=task.arm_history['global_path'],
+                mode=task.arm_history['mode']
+            )
+            
+            # Joint names
+            joint_names = [f"J{i+1}" for i in range(7)]
+            
+            plot_arm_results(arm_hist, robot, task.arm_pb_idxs,
+                           joint_names=joint_names,
+                           save_path='arm_results.png')
+        
+        # Full task plot
+        if task.base_history['time'] or task.arm_history['time']:
+            task_hist = TaskHistory(
+                base=base_hist if task.base_history['time'] else None,
+                arm=arm_hist if task.arm_history['time'] else None,
+                obstacles=obstacles
+            )
+            
+            plot_full_task(task_hist, save_path='task_results.png')
+        
+        # Plot roadmap if available
+        if args.base_mode == 'tracker' and task.base_planner is not None:
+            plot_roadmap(task.base_planner, path=global_path,
+                        start=(args.initial_x, args.initial_y),
+                        goal=(task.base_history['goal'][0], task.base_history['goal'][1]),
+                        obstacles=obstacles,
+                        save_path='base_roadmap.png')
+        
+        print("✓ All plots generated")
     
     # Cleanup
     env.close()

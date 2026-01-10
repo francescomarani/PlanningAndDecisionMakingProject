@@ -34,7 +34,31 @@ class MobileManipulationTask:
         
         # State
         self.phase = "idle"  # idle, base_moving, arm_moving, done
-        self.history = []
+        
+        # ✅ History tracking for plotting
+        self.base_history = {
+            'time': [],
+            'positions': [],      # [x, y, theta]
+            'controls': [],       # [v, omega]
+            'goal': None,
+            'global_path': None,
+            'mode': None
+        }
+        
+        self.arm_history = {
+            'time': [],
+            'joint_positions': [],
+            'joint_velocities': [],
+            'joint_accelerations': [],
+            'ee_positions': [],
+            'ee_target': None,
+            'ee_start': None,
+            'q_target': None,
+            'global_path': None,
+            'mode': None
+        }
+        
+        self.t_start = 0.0  # Track elapsed time
     
     def _get_arm_indices(self):
         """Get arm joint indices (exclude base, gripper)."""
@@ -129,6 +153,12 @@ class MobileManipulationTask:
         print(f"\n=== BASE MOTION ===")
         print(f"Goal: {goal_pos}")
         
+        # ✅ Initialize tracking
+        self.base_history['goal'] = goal_pos
+        self.base_history['mode'] = "tracker" if path is not None else "planner"
+        self.base_history['global_path'] = path
+        self.t_start = 0.0
+        
         self.robot._mode = ControlMode.velocity
         
         if path is not None:
@@ -166,6 +196,10 @@ class MobileManipulationTask:
         for t in tqdm(range(max_steps), desc="Base motion"):
             x_current = self.get_base_position()
             
+            # ✅ Track state BEFORE control
+            self.base_history['time'].append(self.t_start)
+            self.base_history['positions'].append(x_current.copy())
+            
             if mode == "tracking" and path is not None:
                 # print("PATH SAMPLES", path)
                 # Waypoint tracking logic
@@ -196,8 +230,13 @@ class MobileManipulationTask:
             action[0] = u_base[0]
             action[1] = u_base[1]
             
+            # ✅ Track control
+            self.base_history['controls'].append(u_base.copy())
+            
             ob, _, _, _, _ = self.env.step(action)
-            self.history.append(ob)
+            
+            # ✅ Update time
+            self.t_start += self.dt
             
             # Check convergence
             distance = np.linalg.norm(x_current[:2] - goal_pos[:2])
@@ -277,6 +316,17 @@ class MobileManipulationTask:
         
         print(f"Target joints: {q_target}")
         
+        # ✅ Initialize tracking
+        self.arm_history['ee_target'] = target_ee_pos.copy()
+        self.arm_history['q_target'] = q_target.copy()
+        self.arm_history['mode'] = "tracker" if q_path is not None else "planner"
+        
+        # Get start EE position
+        ee_start = self.get_ee_pose()
+        self.arm_history['ee_start'] = ee_start.copy()
+        
+        self.t_start = 0.0
+        
         # Build roadmap and find path NOW (after base has moved)
         if q_path is None and self.arm_planner is not None:
             print("\n🗺️  Planning arm path...")
@@ -325,15 +375,25 @@ class MobileManipulationTask:
             
             mode = "tracking"
             path_idx = 0
+            
+            # ✅ Save global path
+            self.arm_history['global_path'] = q_path.copy()
         else:
             print(f"Direct MPC planning to IK target\n")
             mode = "planning"
         
         for t in tqdm(range(max_steps), desc="Arm motion"):
             q_current, qd_current = self.get_arm_state()
-            print("joint config:", q_current)
             ee_current = self.get_ee_pose()
-            print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
+            
+            # ✅ Track state BEFORE control
+            self.arm_history['time'].append(self.t_start)
+            self.arm_history['joint_positions'].append(q_current.copy())
+            self.arm_history['joint_velocities'].append(qd_current.copy())
+            self.arm_history['ee_positions'].append(ee_current.copy())
+            
+            if t % 20 == 0:
+                print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
             
             if mode == "tracking" and q_path is not None:
                 # Extract reference window for MPC
@@ -355,17 +415,20 @@ class MobileManipulationTask:
             # Solve MPC
             u_arm, q_next, qd_next, _ = self.arm_controller.solve(q_current, qd_current)
             
+            # ✅ Track acceleration
+            self.arm_history['joint_accelerations'].append(u_arm.copy())
+            
             # Apply control (only arm moves)
             action = np.zeros(self.total_action_dim)
             action[self.arm_indices] = u_arm
             
             ob, _, _, _, _ = self.env.step(action)
-            self.history.append(ob)
+            
+            # ✅ Update time
+            self.t_start += self.dt
             
             # Check convergence
             ee_current = self.get_ee_pose()
-            
-            print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
             ee_error = np.linalg.norm(ee_current - target_ee_pos)
 
             if ee_error < tolerance:
@@ -488,7 +551,6 @@ class MobileManipulationTask:
             # Zero control to let base settle
             action = np.zeros(self.total_action_dim)
             ob, _, _, _, _ = self.env.step(action)
-            self.history.append(ob)
         
         print("✓ Transition complete")
     
