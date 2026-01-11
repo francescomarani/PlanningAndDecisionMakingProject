@@ -636,7 +636,7 @@ class MobileManipulationTask:
         print("Gripper opened.")
         
         # Phase 2: Arm motion
-        success = self.execute_arm_motion(target_pos, q_path=arm_path)
+        success = self.execute_arm_motion(target_pos, target_ee_rpy, q_path=arm_path)
         
         if not success:
             print("❌ Task failed: arm motion unsuccessful")
