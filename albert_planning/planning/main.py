@@ -47,8 +47,8 @@ Examples:
     parser.add_argument('--render', action='store_true', default=True, help='Enable PyBullet rendering')
     
     # Task
-    parser.add_argument('--initial_x', type=float, default=-2., help='Starting X position [m]')
-    parser.add_argument('--initial_y', type=float, default=1.0, help='Starting Y position [m]')
+    parser.add_argument('--initial_x', type=float, default=0.0, help='Starting X position [m]')
+    parser.add_argument('--initial_y', type=float, default=0.0, help='Starting Y position [m]')
     parser.add_argument('--initial_z', type=float, default=0.15, help='Starting Y position [m]')
     parser.add_argument('--initial_theta', type=float, default=2.0, help='Starting orientation [rad]')
     parser.add_argument('--target_x', type=float, default=-0.3, help='Target X position [m]')

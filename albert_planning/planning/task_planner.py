@@ -228,7 +228,7 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                           tolerance: float = 0.2, path: Optional[List] = None) -> bool:
+                           tolerance: float = 0.25, path: Optional[List] = None, gripper_force: bool = False) -> bool:
         """
         Execute base motion to goal.
         
@@ -320,6 +320,8 @@ class MobileManipulationTask:
             action = np.zeros(self.total_action_dim)
             action[0] = u_base[0]
             action[1] = u_base[1]
+            action[9] = -2.5 if gripper_force else 0.0  # Gripper force
+            action[10] = -2.5 if gripper_force else 0.0  # Gripper force
             
             # ✅ Track control
             self.base_history['controls'].append(u_base.copy())
@@ -379,11 +381,8 @@ class MobileManipulationTask:
         
         return ref_window
     
-    def execute_arm_motion(self, target_ee_pos: np.ndarray, 
-                          target_ee_rpy: Optional[np.ndarray] = None,
-                          max_steps: int = 300,
-                          tolerance: float = 0.01, 
-                          q_path: Optional[np.ndarray] = None) -> bool:
+    def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
+                          tolerance: float = 0.05, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
         """
         Execute arm motion to reach target end-effector position.
         
@@ -524,6 +523,8 @@ class MobileManipulationTask:
             # Apply control (only arm moves)
             action = np.zeros(self.total_action_dim)
             action[self.arm_indices] = u_arm
+            action[9] = -2.5 if gripper_force else 0.0  # Gripper force
+            action[10] = -2.5 if gripper_force else 0.0  # Gripper force
             
             ob, _, _, _, _ = self.env.step(action)
             
@@ -687,9 +688,13 @@ class MobileManipulationTask:
         print("MOBILE MANIPULATION TASK")
         print("="*70)
         
-        
+        # Get the original base position before motion
+        original_base_pos = self.get_base_position()
+        print(f"Original base position: {original_base_pos}")
+
         # Phase 1: Base motion
         base_goal = self.compute_base_goal_from_target(target_pos, approach_dist)
+        print(f"\n🎯 Computed base goal: {base_goal}")
         success = self.execute_base_motion(base_goal, path=global_path)
         
         if not success:
@@ -703,6 +708,10 @@ class MobileManipulationTask:
         # Open gripper before arm motion
         self.open_gripper(self.robot._robot)
         print("Gripper opened.")
+        
+        # Save EE position before arm motion
+        ee_position_before = self.get_ee_pose()
+        print(f"EE position before arm motion: {ee_position_before}")
         
         # Compute EE orientation if not provided
         # Now that base has moved, we can compute the optimal approach orientation
@@ -720,7 +729,21 @@ class MobileManipulationTask:
         # Close gripper after arm motion
         self.close_gripper(self.robot._robot)
         print("Gripper closed.")
+
+        # Phase 3: Retract arm to safe location
+        success = self.execute_arm_motion(ee_position_before, target_ee_rpy, q_path=arm_path, gripper_force=True)
+
+        if not success:
+            print("❌ Task failed: arm motion unsuccessful")
+            return False
         
+        #Phase 4: Moving base backwards to retreat from table
+        success = self.execute_base_motion([0, -2, 0], path=global_path, gripper_force=True)
+        
+        if not success:
+            print("❌ Task failed: base motion unsuccessful")
+            return False
+
         self.phase = "done"
         print("\n" + "="*70)
         print("✓ TASK COMPLETED")
