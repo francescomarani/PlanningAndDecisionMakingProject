@@ -9,6 +9,20 @@ from typing import Optional, Tuple, Dict, List
 from tqdm import tqdm
 from urdfenvs.urdf_common.generic_robot import ControlMode
 
+# In case file metrics.py donesn't work: 
+try:
+    from metrics import TrialMetrics
+except ImportError:
+    print("Warning: metrics.py not found. Metrics will be disabled.")
+    TrialMetrics = None  # Prevent NameError later
+
+# =========================================================
+# METRICS CONFIGURATION
+# Set to 1 to enable metrics recording and printing.
+# Set to 0 to run normally without overhead.
+# =========================================================
+IS_METRICS_ENABLED = 1
+# =========================================================
 
 class MobileManipulationTask:
     """Coordinates base and arm motion for pick-and-place."""
@@ -18,6 +32,19 @@ class MobileManipulationTask:
         self.robot = robot
         self.dt = dt
         self.config = config
+        
+        # --- METRICS INITIALIZATION ---
+        self.metrics = None
+        if IS_METRICS_ENABLED and TrialMetrics is not None:
+            self.metrics = TrialMetrics()
+            print("Metrics Collection: ENABLED")
+        else:
+            print("Metrics Collection: DISABLED")
+
+        # Metrics Internal State
+        self.last_pos = np.zeros(2)
+        self.stuck_counter = 0
+        # -----------------------------
         
         # Robot info
         self.total_action_dim = env.n()
@@ -258,6 +285,11 @@ class MobileManipulationTask:
         self.base_history['global_path'] = path
         self.t_start = 0.0
         self.robot._mode = ControlMode.velocity
+
+        # --- METRICS: Start Execution Timer ---
+        if self.metrics:
+            self.metrics.start_execution()
+        # --------------------------------------
         
         if path is not None:
             print(f"Raw path: {len(path)} waypoints")
@@ -265,7 +297,6 @@ class MobileManipulationTask:
             # Process path: shortcut + smooth
             if self.base_planner is not None:
                 from global_planners import shortcut_path, smooth_path
-                
                 print("Processing path...")
                 smooth_points = self.config.get('smooth_points', 50)
                 
@@ -297,6 +328,20 @@ class MobileManipulationTask:
         for t in tqdm(range(max_steps), desc="Base motion"):
             x_current = self.get_base_position()
             
+            # --- METRICS: CHECK STAGNATION (Local Minima) ---
+            if self.metrics:
+                dist_moved = np.linalg.norm(x_current[:2] - self.last_pos)
+                if dist_moved < 0.002: # 2mm
+                    self.stuck_counter += 1
+                else:
+                    self.stuck_counter = 0
+                self.last_pos = x_current[:2]
+                
+                if self.stuck_counter > 200:
+                    print("!! Robot Stuck (Local Minima) !!")
+                    self.metrics.robustness_fail = True
+            # -----------------------------------------------
+
             # ✅ Track state BEFORE control
             self.base_history['time'].append(self.t_start)
             self.base_history['positions'].append(x_current.copy())
@@ -326,6 +371,13 @@ class MobileManipulationTask:
                 self.base_controller.x_ref_traj = None  # Clear any previous trajectory
                 u_base, _, _ = self.base_controller.solve(x_current)
             
+
+            # --- METRICS: LOG PHYSICS ---
+            if self.metrics:
+                self.metrics.log_step(u_base[0], u_base[1], x_current[0], x_current[1], self.dt)
+            # ----------------------------
+
+
             # Apply control
             action = np.zeros(self.total_action_dim)
             action[0] = u_base[0]
@@ -336,12 +388,17 @@ class MobileManipulationTask:
 
             # ✅ Track control
             self.base_history['controls'].append(u_base.copy())
-            
             ob, _, _, _, _ = self.env.step(action)
             
             # ✅ Update time
             self.t_start += self.dt
 
+            # --- METRICS: COUNT COLLISIONS ---
+            if self.metrics:
+                contacts = p.getContactPoints(bodyA=self.robot._robot)
+                if any(c[6][2] > 0.05 for c in contacts): # Filter floor
+                    self.metrics.collision_static += 1
+            # ---------------------------------
             
             # Check convergence
             distance = np.linalg.norm(x_current[:2] - goal_pos[:2])
@@ -719,6 +776,10 @@ class MobileManipulationTask:
         
         if not success:
             print("❌ Task failed: base motion unsuccessful")
+            # --- METRICS: PRINT FAILURE REPORT ---
+            if self.metrics:
+                self.metrics.stop_execution()
+                self.metrics.print_excel_report()
             return False
         
         # Smooth transition
@@ -788,5 +849,11 @@ class MobileManipulationTask:
         print("\n" + "="*70)
         print("✓ TASK COMPLETED")
         print("="*70)
+
+        # --- METRICS: FINAL REPORT ---
+        if self.metrics:
+            self.metrics.success = True
+            self.metrics.stop_execution()
+            self.metrics.print_excel_report()
         
         return True
