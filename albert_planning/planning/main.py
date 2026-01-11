@@ -14,6 +14,8 @@ from mpc_controllers import BaseMPC, ArmMPC
 from task_planner import MobileManipulationTask
 import pybullet as p
 
+from metrics import TrialMetrics 
+
 
 def parse_args():
     """Parse command-line arguments."""
@@ -400,14 +402,17 @@ def main():
         'arm_prm_samples': args.arm_prm_samples,  # For roadmap building in execute_arm_motion
         'arm_prm_k_neighbors': args.arm_prm_k_neighbors,
     }
+
     task = MobileManipulationTask(env, robot, args.dt, config)
     
-    # Setup controllers
     base_controller, global_path = setup_base_controller(args, env, robot, task)
-    arm_controller, arm_path = setup_arm_controller(args, robot, task)  # ← Pass task!
+    arm_controller, arm_path = setup_arm_controller(args, robot, task) # ← Pass task!
     
+    # Assign controllers to task
     task.base_controller = base_controller
     task.arm_controller = arm_controller
+
+    print(f"\n✓ Setup complete")
     
     print(f"\n✓ Setup complete")
     print(f"\nExecution Plan:")
@@ -423,7 +428,9 @@ def main():
     else:
         print(f"     → Direct MPC planning to IK target")
     
-    # Execute task
+
+    # --- EXECUTE TASK ---
+    # Define Targets
     target_pos = np.array([args.target_x, args.target_y, args.target_z])
     target_ee_rpy = None  # Free orientation
     success = task.execute_task(
@@ -435,7 +442,7 @@ def main():
         arm_path=arm_path  # Pass arm path
     )
     
-    # ✅ Generate plots
+    # --- PLOTTING ---
     if success:
         print("\n" + "="*70)
         print("GENERATING PLOTS")

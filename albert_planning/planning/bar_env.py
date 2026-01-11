@@ -19,7 +19,7 @@ class BarEnvironment(UrdfEnv):
     """
     
     # --- Room and Bar Constants ---
-    BAR_POS = [3.0, 0.0, 0.4]
+    BAR_POS = [2.0, 0.0, 0.4]
     BAR_SIZE = [0.6, 5, 0.8]
     ROOM_SIZE_x = 20.0 
     ROOM_SIZE_y = 10.0
@@ -138,12 +138,15 @@ class BarEnvironment(UrdfEnv):
         These will be registered in the environment's obstacle dictionary
         for collision detection and are suitable for MPC planning.
         """
+        obstacles = [] # initializing obstacle list
+
         wall_offset_horiz = self.ROOM_SIZE_x / 2.0
         wall_offset_vert = self.ROOM_SIZE_y / 2.0
         wall_size_horiz = [self.ROOM_SIZE_y, self.WALL_THICKNESS, self.WALL_HEIGHT]
         wall_size_vert = [self.WALL_THICKNESS, self.ROOM_SIZE_x, self.WALL_HEIGHT]
         
         # Bar counter obstacle
+        """
         bar_dict = {
             'type': 'box',
             'geometry': {
@@ -155,6 +158,37 @@ class BarEnvironment(UrdfEnv):
             'rgba': [0.6, 0.4, 0.2, 1.0],
             'movable': False,
         }
+        """
+        # ------- Bar counter obstacle - divided in small squares ----
+        bar_x, bar_y, bar_z = self.BAR_POS
+        bar_len_x, bar_len_y, bar_height = self.BAR_SIZE # [0.6, 5.0, 0.8]
+        
+        # We want roughly 0.5m segments along the Y axis
+        segment_size_y = 0.5
+        num_segments = int(bar_len_y / segment_size_y) 
+        
+        # Calculate start Y position (bottom of the bar)
+        start_y = bar_y - (bar_len_y / 2) + (segment_size_y / 2)
+        
+        for i in range(num_segments):
+            # Calculate Y center for this segment
+            current_y = start_y + (i * segment_size_y)
+            
+            bar_counter_dict = {
+                'type': 'box',
+                'geometry': {
+                    'position': [bar_x, current_y, bar_z],
+                    'length': bar_len_x,      # Keep original width (0.6)
+                    'width': segment_size_y,  # 1.0m length
+                    'height': bar_height,
+                },
+                'rgba': [0.6, 0.4, 0.2, 1.0],
+                'movable': False,
+            }
+            # Add segment as a unique obstacle
+            obstacles.append(BoxObstacle(name=f"bar_segment_{i}", content_dict=bar_counter_dict))
+
+
         
         # Wall obstacle dictionaries
         wall_dicts = [
@@ -208,10 +242,7 @@ class BarEnvironment(UrdfEnv):
             },
         ]
         
-        # Create obstacles list
-        obstacles = []
-        obstacles.append(BoxObstacle(name="bar_table", content_dict=bar_dict))
-        
+        # Add walls to obstacle list
         for i, wall_dict in enumerate(wall_dicts):
             wall_names = ["wall_top", "wall_bottom", "wall_right", "wall_left"]
             obstacles.append(BoxObstacle(name=wall_names[i], content_dict=wall_dict))
@@ -246,12 +277,13 @@ class BarEnvironment(UrdfEnv):
         furniture_obstacles = []
         
         # === BARSTOOLS (as small boxes) ===
-        barstool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+        # barstool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+        barstool_positions = [-1.0, 0.0, 1.0]
         for y in barstool_positions:
             stool_dict = {
                 'type': 'box',
                 'geometry': {
-                    'position': [2.3, y, 0.3],
+                    'position': [1.3, y, 0.3],
                     'width': 0.4,
                     'height': 0.6,
                     'length': 0.4,
@@ -319,7 +351,8 @@ class BarEnvironment(UrdfEnv):
                 chair_counter += 1
         
         # === CABINETS ===
-        cabinet_positions = [0.0, 1.0, -1.0]
+        # cabinet_positions = [0.0, 1.0, -1.0]
+        cabinet_positions = [0.0]
         for y in cabinet_positions:
             cabinet_dict = {
                 'type': 'box',
@@ -360,11 +393,12 @@ class BarEnvironment(UrdfEnv):
     def _load_barstools(self) -> None:
         """Load barstools along the bar counter."""
         try:
-            stool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+            # stool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+            stool_positions = [-1.0, 0.0, 1.0]
             for y in stool_positions:
                 body_id = p.loadURDF(
                     self.barstool_urdf, 
-                    [2.3, y, 0.0], 
+                    [1.3, y, 0.0], 
                     p.getQuaternionFromEuler([1.57, 0, 0]), 
                     useFixedBase=True
                 )
@@ -377,7 +411,8 @@ class BarEnvironment(UrdfEnv):
     def _load_cabinets(self) -> None:
         """Load storage cabinets behind the bar."""
         try:
-            cabinet_positions = [0.0, 1.0, -1.0]
+            # cabinet_positions = [0.0, 1.0, -1.0]
+            cabinet_positions = [0.0]
             for y in cabinet_positions:
                 body_id = p.loadURDF(
                     self.bar_cabinet_urdf, 
