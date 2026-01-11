@@ -60,10 +60,8 @@ source venv/bin/activate
 pip install -e .
 cd planning
 # NOTE: main.py run commands are untested; please validate in your environment.
-python3 main.py --config default --render --target_x -1.55 --target_y 1.0 --target_z 1.0
-python3 main.py --config both_tracker_prm --render --target_x -1.55 --target_y 1.0 --target_z 1.0
 
-
+python main.py --config default --render --approach_dist 0.6 --target_x -1.5 --target_y 0.95 --target_z 0.9 --initial_x 0.0 --initial_y 0.0
 
 ```
 ```

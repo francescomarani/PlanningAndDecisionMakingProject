@@ -554,6 +554,10 @@ class MobileManipulationTask:
             link_state = p.getLinkState(robot_id, ee_link_idx)
             ee_achieved = np.array(link_state[0])
             print(f"  IK achieved EE position: {ee_achieved}")
+            # Check achieved orientation
+            ee_quat = link_state[1]
+            ee_rpy = p.getEulerFromQuaternion(ee_quat)
+            print(f"  IK achieved EE orientation (RPY): {ee_rpy}")
             error_mm = np.linalg.norm(ee_achieved - target_ee_pos) * 1000
             
             # ✅ 6. RESTORE original state
