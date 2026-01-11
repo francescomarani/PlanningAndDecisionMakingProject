@@ -21,8 +21,8 @@ class BarEnvironment(UrdfEnv):
     # --- Room and Bar Constants ---
     BAR_POS = [3.0, 0.0, 0.4]
     BAR_SIZE = [0.6, 5, 0.8]
-    ROOM_SIZE_HORIZ = 20.0 
-    ROOM_SIZE_VERT = 10.0 
+    ROOM_SIZE_y = 20.0 
+    ROOM_SIZE_x = 10.0 
     WALL_HEIGHT = 1.0
     WALL_THICKNESS = 0.1
     
@@ -138,10 +138,10 @@ class BarEnvironment(UrdfEnv):
         These will be registered in the environment's obstacle dictionary
         for collision detection and are suitable for MPC planning.
         """
-        wall_offset_horiz = self.ROOM_SIZE_HORIZ / 2.0
-        wall_offset_vert = self.ROOM_SIZE_VERT / 2.0
-        wall_size_horiz = [self.ROOM_SIZE_VERT, self.WALL_THICKNESS, self.WALL_HEIGHT]
-        wall_size_vert = [self.WALL_THICKNESS, self.ROOM_SIZE_HORIZ, self.WALL_HEIGHT]
+        wall_offset_horiz = self.ROOM_SIZE_x / 2.0
+        wall_offset_vert = self.ROOM_SIZE_y / 2.0
+        wall_size_horiz = [self.ROOM_SIZE_y, self.WALL_THICKNESS, self.WALL_HEIGHT]
+        wall_size_vert = [self.WALL_THICKNESS, self.ROOM_SIZE_x, self.WALL_HEIGHT]
         
         # Bar counter obstacle
         bar_dict = {

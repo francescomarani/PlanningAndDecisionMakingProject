@@ -37,6 +37,11 @@ class MobileManipulationTask:
         # State
         self.phase = "idle"  # idle, base_moving, arm_moving, done
         
+        # ✅ Gripper state tracking
+        self.gripper_closed = False  # Track if gripper should stay closed
+        self.gripper_target_pos = 0.04  # Current target position (0.04=open, 0.0=closed)
+        self.gripper_force = 30.0  # Holding force
+        
         # ✅ History tracking for plotting
         self.base_history = {
             'time': [],
@@ -116,6 +121,13 @@ class MobileManipulationTask:
         """Open gripper fully."""
         if not self.gripper_indices:
             return
+        
+        # ✅ Update state
+        self.gripper_closed = False
+        self.gripper_target_pos = target_pos
+        self.gripper_force = force
+        
+        # Apply command
         for idx in self.gripper_indices:
             p.setJointMotorControl2(
                 robot_id,
@@ -132,6 +144,13 @@ class MobileManipulationTask:
         """Close gripper to grasp."""
         if not self.gripper_indices:
             return
+        
+        # ✅ Update state
+        self.gripper_closed = True
+        self.gripper_target_pos = target_pos
+        self.gripper_force = force
+        
+        # Apply command
         for idx in self.gripper_indices:
             p.setJointMotorControl2(
                 robot_id,
@@ -169,6 +188,44 @@ class MobileManipulationTask:
         theta = np.arctan2(target_pos[1] - base_pos[1], target_pos[0] - base_pos[0])
         
         return np.array([base_pos[0], base_pos[1], theta])
+    
+    def compute_ee_orientation(self, target_pos: np.ndarray, 
+                              grasp_type: str = 'top_down') -> np.ndarray:
+        """
+        Compute end-effector orientation for grasping based on approach direction.
+        
+        Args:
+            target_pos: [x, y, z] target position to grasp
+            grasp_type: Type of grasp
+                       - 'top_down': Approach from above (default)
+                       - 'side': Approach from side
+                       - 'angled': 45° approach
+        
+        Returns:
+            ee_rpy: [roll, pitch, yaw] orientation in radians
+        """
+        # Get current base position
+        base_pos = self.get_base_position()
+        
+        # Compute approach direction in XY plane
+        dx = target_pos[0] - base_pos[0]
+        dy = target_pos[1] - base_pos[1]
+        
+        # Compute yaw to align gripper with approach direction
+        approach_yaw = np.arctan2(dy, dx)
+        
+        yaw = - approach_yaw + np.pi  # Align gripper with approach
+        pitch = -np.pi/2  # Point down
+        roll = 0.0  # Align with approach
+
+        ee_rpy = np.array([yaw, pitch, roll])
+        
+        print(f"\n🎯 Computed EE Orientation:")
+        print(f"  Approach direction: ({dx:.3f}, {dy:.3f})")
+        print(f"  Yaw (approach angle): {np.rad2deg(yaw):.1f}°")
+        print(f"  Full RPY (deg): [{np.rad2deg(roll):.1f}, {np.rad2deg(pitch):.1f}, {np.rad2deg(yaw):.1f}]")
+        
+        return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
                            tolerance: float = 0.2, path: Optional[List] = None) -> bool:
@@ -322,13 +379,18 @@ class MobileManipulationTask:
         
         return ref_window
     
-    def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
-                          tolerance: float = 0.01, q_path: Optional[np.ndarray] = None) -> bool:
+    def execute_arm_motion(self, target_ee_pos: np.ndarray, 
+                          target_ee_rpy: Optional[np.ndarray] = None,
+                          max_steps: int = 300,
+                          tolerance: float = 0.01, 
+                          q_path: Optional[np.ndarray] = None) -> bool:
         """
         Execute arm motion to reach target end-effector position.
         
         Args:
             target_ee_pos: [x, y, z] target EE position
+            target_ee_rpy: [roll, pitch, yaw] target orientation (optional)
+                          If None, IK will find best orientation automatically
             max_steps: maximum steps
             tolerance: position tolerance [m]
             q_path: optional pre-computed joint trajectory (T, n_joints)
@@ -338,13 +400,19 @@ class MobileManipulationTask:
         """
         print(f"\n=== ARM MOTION ===")
         print(f"Target EE: {target_ee_pos}")
-        print(f" Orientation: {target_ee_rpy}")
+        
+        if target_ee_rpy is not None:
+            print(f" Orientation: {target_ee_rpy}")
+            print(f" Orientation (deg): {np.rad2deg(target_ee_rpy)}")
+        else:
+            print(f" Orientation: AUTO (position-only IK)")
         
         self.robot._mode = ControlMode.acceleration
         self.phase = "arm_moving"
         
         # Compute target joint configuration via IK
         q_target = self._ik_target(target_ee_pos, target_ee_rpy)
+        
         if q_target is None:
             print("⚠ IK failed")
             return False
@@ -576,7 +644,7 @@ class MobileManipulationTask:
         except Exception as e:
             print(f"⚠ IK failed: {e}")
             return None
-        
+    
     def execute_smooth_transition(self, delay_steps: int = 10) -> None:
         """
         Smooth transition between base and arm motion.
@@ -595,7 +663,7 @@ class MobileManipulationTask:
         print("✓ Transition complete")
     
     def execute_task(self, target_pos: np.ndarray, 
-                    target_ee_rpy: np.ndarray,
+                    target_ee_rpy: Optional[np.ndarray] = None,
                     approach_dist: float = 0.6,
                     smooth_transition: bool = True,
                     global_path: Optional[List] = None,
@@ -605,7 +673,8 @@ class MobileManipulationTask:
         
         Args:
             target_pos: [x, y, z] target position (e.g., table)
-            target_rpy: [roll, pitch, yaw] target end-effector orientation
+            target_ee_rpy: [roll, pitch, yaw] target EE orientation (optional)
+                          If None, IK will find best orientation automatically
             approach_dist: base distance from target
             smooth_transition: enable smooth transition
             global_path: optional pre-computed path for base
@@ -630,10 +699,16 @@ class MobileManipulationTask:
         # Smooth transition
         if smooth_transition:
             self.execute_smooth_transition(delay_steps=20)
-
+        
         # Open gripper before arm motion
         self.open_gripper(self.robot._robot)
         print("Gripper opened.")
+        
+        # Compute EE orientation if not provided
+        # Now that base has moved, we can compute the optimal approach orientation
+        if target_ee_rpy is None:
+            print("\n🎯 Computing EE orientation from approach direction...")
+            target_ee_rpy = self.compute_ee_orientation(target_pos, grasp_type='top_down')
         
         # Phase 2: Arm motion
         success = self.execute_arm_motion(target_pos, target_ee_rpy, q_path=arm_path)

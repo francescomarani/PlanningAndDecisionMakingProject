@@ -47,8 +47,8 @@ Examples:
     parser.add_argument('--render', action='store_true', default=True, help='Enable PyBullet rendering')
     
     # Task
-    parser.add_argument('--initial_x', type=float, default=0.0, help='Starting X position [m]')
-    parser.add_argument('--initial_y', type=float, default=0.0, help='Starting Y position [m]')
+    parser.add_argument('--initial_x', type=float, default=-2., help='Starting X position [m]')
+    parser.add_argument('--initial_y', type=float, default=1.0, help='Starting Y position [m]')
     parser.add_argument('--initial_z', type=float, default=0.15, help='Starting Y position [m]')
     parser.add_argument('--initial_theta', type=float, default=2.0, help='Starting orientation [rad]')
     parser.add_argument('--target_x', type=float, default=-0.3, help='Target X position [m]')
@@ -185,7 +185,7 @@ def setup_environment(args):
             wheel_radius=0.08,
             wheel_distance=0.494,
             spawn_rotation=0,
-            facing_direction='-y',
+            facing_direction='y',
         )
     ]
     
@@ -425,8 +425,7 @@ def main():
     
     # Execute task
     target_pos = np.array([args.target_x, args.target_y, args.target_z])
-
-    target_ee_rpy = np.array([-1.57, -1.57, 0.0])  # Fixed orientation
+    target_ee_rpy = None  # Free orientation
     success = task.execute_task(
         target_pos,
         target_ee_rpy=target_ee_rpy,
@@ -507,10 +506,11 @@ def main():
         print("✓ All plots generated")
     
     # Cleanup
-    env.close()
-    
+    # env.close()
+    import time
     if success:
         print("\n✓ Simulation completed successfully")
+        time.sleep(200000)
         return 0
     else:
         print("\n❌ Simulation failed")

@@ -16,8 +16,8 @@ class DifferentialDriveDynamics:
         self.input_dim = 2  # [v, omega]
         
         # State limits
-        self.x_min = np.array([-10., -10., -2*np.pi])
-        self.x_max = np.array([100., 100., 2*np.pi])
+        self.x_min = np.array([-5., -10., -2*np.pi]) #  assume room size of 10m x 20m
+        self.x_max = np.array([5., 10., 2*np.pi])
         
         # Input limits
         self.u_min = np.array([-0.6, -1.5])
