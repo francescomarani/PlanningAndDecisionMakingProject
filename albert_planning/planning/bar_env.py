@@ -350,7 +350,7 @@ class BarEnvironment(UrdfEnv):
         furniture_obstacles = []
         
         # === BARSTOOLS (as small boxes) ===
-        barstool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+        barstool_positions = [1.0, -1.0]
         for y in barstool_positions:
             stool_dict = {
                 'type': 'box',
@@ -425,7 +425,7 @@ class BarEnvironment(UrdfEnv):
                 chair_counter += 1
         
         # === CABINETS ===
-        cabinet_positions = [0.0, 1.0, -1.0]
+        cabinet_positions = [1.0, -1.0]
         for y in cabinet_positions:
             cabinet_dict = {
                 'type': 'box',
@@ -467,7 +467,8 @@ class BarEnvironment(UrdfEnv):
     def _load_barstools(self) -> None:
         """Load barstools along the bar counter."""
         try:
-            stool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+            #stool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+            stool_positions = [1.0, -1.0]  # Reduced from 5 to 2
             for y in stool_positions:
                 body_id = p.loadURDF(
                     self.barstool_urdf, 
@@ -484,7 +485,8 @@ class BarEnvironment(UrdfEnv):
     def _load_cabinets(self) -> None:
         """Load storage cabinets behind the bar."""
         try:
-            cabinet_positions = [0.0, 1.0, -1.0]
+            #cabinet_positions = [0.0, 1.0, -1.0]
+            cabinet_positions = [1.0, -1.0]  # Reduced from 3 to 2
             for y in cabinet_positions:
                 body_id = p.loadURDF(
                     self.bar_cabinet_urdf, 

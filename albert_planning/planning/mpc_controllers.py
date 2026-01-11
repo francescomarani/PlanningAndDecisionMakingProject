@@ -15,8 +15,9 @@ class BaseMPC:
 
     def __init__(self, dynamics, N, x_target=None, wx=50.0, wu=20.0, 
                  max_iter=30, warm_start=True, obstacles=None,
-                 obs_radius=0.3, robot_radius=0.05,
+                 obs_radius=0.2, robot_radius=0.05,
                  safety_margin=0.0, use_soft_constraints=True, env=None, dynamic_obs_weight=50.0):
+
         self.dynamics = dynamics
         self.N = N
         
@@ -35,12 +36,16 @@ class BaseMPC:
         self.obs_radius = obs_radius
         self.safety_margin = safety_margin
 
+        self.use_soft_constraints = use_soft_constraints
+        self.robot_radius = robot_radius
+        self.soft_constraint_weight = 30.0  # Weight for soft constraint penalty
+        self.constraint_every_n_steps = 3  # Apply obstacle constraints every N steps
         # Dynamic obstacle avoidance (velocity obstacles)
         self.dynamic_obs_weight = dynamic_obs_weight
-
         # Create optimization with velocity obstacle support
         (self.opti, self.X_var, self.U_var, self.p_x_init, self.p_x_ref,
          self.p_dyn_obs_pos, self.p_dyn_obs_vel, self.p_dyn_obs_rad) = self._create_optimization()
+
     
     def set_reference_trajectory(self, x_ref_traj):
         """
@@ -178,11 +183,14 @@ class BaseMPC:
                     
                     if self.use_soft_constraints:
                         # Soft constraint: barrier function in cost
+                        print(f"Adding soft constraint for obstacle {obst_name} at step {k}")
                         epsilon = 0.01  # Numerical stability
                         penalty = self.soft_constraint_weight / (
                             dist_squared - min_dist_squared + epsilon
                         )
-                        cost += penalty
+                        slack = cs.fmax(0, min_dist_squared - dist_squared)
+                        cost += self.soft_constraint_weight * slack**2
+                        # cost += penalty
                     else:
                         # Hard constraint: dist_squared >= min_dist_squared
                         opti.subject_to(dist_squared >= min_dist_squared)

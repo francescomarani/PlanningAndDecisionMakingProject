@@ -191,7 +191,8 @@ class MobileManipulationTask:
     
     
     def compute_ee_orientation(self, target_pos: np.ndarray, 
-                              grasp_type: str = 'top_down') -> np.ndarray:
+                              grasp_type: str = 'top_down',
+                              origin_xy: Optional[np.ndarray] = None) -> np.ndarray:
         """
         Compute end-effector orientation for grasping based on approach direction.
         
@@ -201,25 +202,29 @@ class MobileManipulationTask:
                        - 'top_down': Approach from above (default)
                        - 'side': Approach from side
                        - 'angled': 45° approach
+            origin_xy: Optional [x, y] position to define approach direction
         
         Returns:
             ee_rpy: [roll, pitch, yaw] orientation in radians
         """
-        # Get current base position
-        base_pos = self.get_base_position()
+        # Get approach origin
+        if origin_xy is None:
+            origin_xy = self.get_base_position()[:2]
+        else:
+            origin_xy = np.array(origin_xy[:2])
         
         # Compute approach direction in XY plane
-        dx = target_pos[0] - base_pos[0]
-        dy = target_pos[1] - base_pos[1]
+        dx = target_pos[0] - origin_xy[0]
+        dy = target_pos[1] - origin_xy[1]
         
         # Compute yaw to align gripper with approach direction
         approach_yaw = np.arctan2(dy, dx)
         
-        yaw = - approach_yaw + np.pi  # Align gripper with approach
-        pitch = -np.pi/2  # Point down
+        yaw = approach_yaw  # Align gripper with approach
+        pitch = np.pi/2  # Point down
         roll = 0.0  # Align with approach
 
-        ee_rpy = np.array([yaw, pitch, roll])
+        ee_rpy = np.array([roll, pitch, yaw])
         
         print(f"\n🎯 Computed EE Orientation:")
         print(f"  Approach direction: ({dx:.3f}, {dy:.3f})")
@@ -229,7 +234,8 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                           tolerance: float = 0.2, path: Optional[List] = None) -> bool:
+                            tolerance: float = 0.25, path: Optional[List] = None, gripper_force: bool = False) -> bool:
+
         """
         Execute base motion to goal.
         
@@ -281,6 +287,9 @@ class MobileManipulationTask:
         else:
             print(f"Direct MPC to goal")
             mode = "direct"
+            # Ensure MPC uses the current goal for direct planning
+            self.base_controller.x_ref_traj = None
+            self.base_controller.x_target = goal_pos
         
         self.phase = "base_moving"
         print("BASE STARTING POSITION:", self.get_base_position())
@@ -321,6 +330,8 @@ class MobileManipulationTask:
             action = np.zeros(self.total_action_dim)
             action[0] = u_base[0]
             action[1] = u_base[1]
+            action[9] = -2.5 if gripper_force else 0.0  # Gripper force
+            action[10] = -2.5 if gripper_force else 0.0  # Gripper force
             
 
             # ✅ Track control
@@ -382,13 +393,8 @@ class MobileManipulationTask:
         
         return ref_window
     
-
-    def execute_arm_motion(self, target_ee_pos: np.ndarray, 
-                          target_ee_rpy: Optional[np.ndarray] = None,
-                          max_steps: int = 300,
-                          tolerance: float = 0.01, 
-                          q_path: Optional[np.ndarray] = None) -> bool:
-
+    def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
+                          tolerance: float = 0.015, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
         """
         Execute arm motion to reach target end-effector position.
         
@@ -533,6 +539,8 @@ class MobileManipulationTask:
             # Apply control (only arm moves)
             action = np.zeros(self.total_action_dim)
             action[self.arm_indices] = u_arm
+            action[9] = -2.5 if gripper_force else 0.0  # Gripper force
+            action[10] = -2.5 if gripper_force else 0.0  # Gripper force
             
             ob, _, _, _, _ = self.env.step(action)
             
@@ -700,8 +708,13 @@ class MobileManipulationTask:
         print("MOBILE MANIPULATION TASK")
         print("="*70)
         
+        # Get the original base position before motion
+        original_base_pos = self.get_base_position()
+        print(f"Original base position: {original_base_pos}")
+
         # Phase 1: Base motion
         base_goal = self.compute_base_goal_from_target(target_pos, approach_dist)
+        print(f"\n🎯 Computed base goal: {base_goal}")
         success = self.execute_base_motion(base_goal, path=global_path)
         
         if not success:
@@ -716,23 +729,61 @@ class MobileManipulationTask:
         self.open_gripper(self.robot._robot)
         print("Gripper opened.")
         
+        # Save EE position before arm motion
+        ee_position_before = self.get_ee_pose()
+        print(f"EE position before arm motion: {ee_position_before}")
+        
         # Compute EE orientation if not provided
         # Now that base has moved, we can compute the optimal approach orientation
         if target_ee_rpy is None:
             print("\n🎯 Computing EE orientation from approach direction...")
-            target_ee_rpy = self.compute_ee_orientation(target_pos, grasp_type='top_down')
+            target_ee_rpy = self.compute_ee_orientation(
+                target_pos,
+                grasp_type='top_down',
+                origin_xy=ee_position_before[:2],
+            )
         
-        # Phase 2: Arm motion
-        success = self.execute_arm_motion(target_pos, target_ee_rpy, q_path=arm_path)
+        # Offset arm target so the bottle sits between the fingers
+        arm_target_pos = target_pos.copy()
+        approach_dir = arm_target_pos[:2] - ee_position_before[:2]
+        norm = np.linalg.norm(approach_dir)
+        if norm > 1e-6:
+            approach_dir = approach_dir / norm
+            offset = float(self.config.get('arm_goal_offset', 0.1))
+            arm_target_pos[:2] -= approach_dir * offset
+            print(f"Adjusted arm target by {offset:.3f}m along approach direction")
+            print(f"New arm target position: {arm_target_pos}")
+        
+        # Phase 2: Arm motion a bit higher
+        arm_target_pos[2] += 0.25
+        success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
         
         if not success:
             print("❌ Task failed: arm motion unsuccessful")
             return False
 
+        # Phase 2.5: Arm motion a precise down to grasp
+        arm_target_pos[2] -= 0.25
+        success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
+
         # Close gripper after arm motion
         self.close_gripper(self.robot._robot)
         print("Gripper closed.")
-      
+
+        # Phase 3: Retract arm to safe location
+        success = self.execute_arm_motion(ee_position_before, target_ee_rpy, q_path=arm_path, gripper_force=True)
+
+        if not success:
+            print("❌ Task failed: arm motion unsuccessful")
+            return False
+        
+        #Phase 4: Moving base backwards to retreat from table
+        success = self.execute_base_motion([0, -2, 0], path=global_path, gripper_force=True)
+        
+        if not success:
+            print("❌ Task failed: base motion unsuccessful")
+            return False
+
         self.phase = "done"
         print("\n" + "="*70)
         print("✓ TASK COMPLETED")
