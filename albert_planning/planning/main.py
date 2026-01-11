@@ -425,8 +425,10 @@ def main():
     
     # Execute task
     target_pos = np.array([args.target_x, args.target_y, args.target_z])
+    target_ee_rpy = np.array([-1.57, -1.57, 0.0])  # Fixed orientation
     success = task.execute_task(
         target_pos,
+        target_ee_rpy=target_ee_rpy,
         approach_dist=args.approach_dist,
         smooth_transition=True,
         global_path=global_path,  # Pass base path

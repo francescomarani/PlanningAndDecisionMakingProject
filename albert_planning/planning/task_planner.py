@@ -322,7 +322,7 @@ class MobileManipulationTask:
         
         return ref_window
     
-    def execute_arm_motion(self, target_ee_pos: np.ndarray, max_steps: int = 300,
+    def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
                           tolerance: float = 0.01, q_path: Optional[np.ndarray] = None) -> bool:
         """
         Execute arm motion to reach target end-effector position.
@@ -338,12 +338,13 @@ class MobileManipulationTask:
         """
         print(f"\n=== ARM MOTION ===")
         print(f"Target EE: {target_ee_pos}")
+        print(f" Orientation: {target_ee_rpy}")
         
         self.robot._mode = ControlMode.acceleration
         self.phase = "arm_moving"
         
         # Compute target joint configuration via IK
-        q_target = self._ik_target(target_ee_pos)
+        q_target = self._ik_target(target_ee_pos, target_ee_rpy)
         if q_target is None:
             print("⚠ IK failed")
             return False
@@ -498,7 +499,7 @@ class MobileManipulationTask:
         
         return ref_window
     
-    def _ik_target(self, target_ee_pos: np.ndarray) -> Optional[np.ndarray]:
+    def _ik_target(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray) -> Optional[np.ndarray]:
         """IK with verification (without corrupting robot state)."""
         try:
             robot_id = self.robot._robot
@@ -529,6 +530,7 @@ class MobileManipulationTask:
                 bodyUniqueId=robot_id,
                 endEffectorLinkIndex=ee_link_idx,
                 targetPosition=target_ee_pos,
+                targetOrientation=p.getQuaternionFromEuler(target_ee_rpy), #[0, -1.5708, 0]
                 lowerLimits=lower_limits,
                 upperLimits=upper_limits,
                 jointRanges=joint_ranges,
@@ -552,6 +554,10 @@ class MobileManipulationTask:
             link_state = p.getLinkState(robot_id, ee_link_idx)
             ee_achieved = np.array(link_state[0])
             print(f"  IK achieved EE position: {ee_achieved}")
+            # Check achieved orientation
+            ee_quat = link_state[1]
+            ee_rpy = p.getEulerFromQuaternion(ee_quat)
+            print(f"  IK achieved EE orientation (RPY): {ee_rpy}")
             error_mm = np.linalg.norm(ee_achieved - target_ee_pos) * 1000
             
             # ✅ 6. RESTORE original state
@@ -589,6 +595,7 @@ class MobileManipulationTask:
         print("✓ Transition complete")
     
     def execute_task(self, target_pos: np.ndarray, 
+                    target_ee_rpy: np.ndarray,
                     approach_dist: float = 0.6,
                     smooth_transition: bool = True,
                     global_path: Optional[List] = None,
@@ -598,6 +605,7 @@ class MobileManipulationTask:
         
         Args:
             target_pos: [x, y, z] target position (e.g., table)
+            target_rpy: [roll, pitch, yaw] target end-effector orientation
             approach_dist: base distance from target
             smooth_transition: enable smooth transition
             global_path: optional pre-computed path for base

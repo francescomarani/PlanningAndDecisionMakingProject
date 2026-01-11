@@ -241,7 +241,8 @@ class BaseMPC:
 class ArmMPC:
     """MPC for manipulator arm with trajectory tracking."""
     def __init__(self, model, N, q_target=None, w_q=50.0, w_v=5.0, w_a=0.5,
-                 w_final=None, max_iter=50, warm_start=True, use_torque_constraints=True):
+                 w_final=None, max_iter=50, warm_start=True, use_torque_constraints=True,
+                 w_bounds=1e3):
         self.model = model
         self.N = int(N)
         self.n = model.n
@@ -258,6 +259,7 @@ class ArmMPC:
         self.max_iter = max_iter
         self.warm_start = warm_start
         self.use_torque_constraints = use_torque_constraints
+        self.w_bounds = float(w_bounds)
         
         self.q_min = self.model.q_min
         self.q_max = self.model.q_max
@@ -294,7 +296,12 @@ class ArmMPC:
         p_h = opti.parameter(self.n)
         
         cost = 0
-        slack = 0.05
+        hard_slack = 0.05
+        s_q = [opti.variable(self.n) for _ in range(self.N + 1)]
+        s_qd = [opti.variable(self.n) for _ in range(self.N + 1)]
+        for k in range(self.N + 1):
+            opti.subject_to(s_q[k] >= 0)
+            opti.subject_to(s_qd[k] >= 0)
         
         for k in range(self.N):
             qk = X[k][:self.n]
@@ -305,10 +312,23 @@ class ArmMPC:
             cost += self.w_q * cs.sumsqr(qk - p_q_ref[k])
             cost += self.w_v * cs.sumsqr(qdk)
             cost += self.w_a * cs.sumsqr(uk)
+            cost += self.w_bounds * (cs.sumsqr(s_q[k]) + cs.sumsqr(s_qd[k]))
             
             # Constraints
-            opti.subject_to(opti.bounded(self.q_min - slack, qk, self.q_max + slack))
-            opti.subject_to(opti.bounded(self.qd_min - slack, qdk, self.qd_max + slack))
+            opti.subject_to(
+                opti.bounded(
+                    self.q_min - hard_slack - s_q[k],
+                    qk,
+                    self.q_max + hard_slack + s_q[k],
+                )
+            )
+            opti.subject_to(
+                opti.bounded(
+                    self.qd_min - hard_slack - s_qd[k],
+                    qdk,
+                    self.qd_max + hard_slack + s_qd[k],
+                )
+            )
             opti.subject_to(opti.bounded(self.u_min, uk, self.u_max))
             opti.subject_to(X[k + 1] == X[k] + self.dt * self.model.f(X[k], uk))
             
@@ -326,8 +346,21 @@ class ArmMPC:
         qT = X[-1][:self.n]
         qdT = X[-1][self.n:]
         cost += self.w_final * cs.sumsqr(qT - p_q_ref[-1])
-        opti.subject_to(opti.bounded(self.q_min - slack, qT, self.q_max + slack))
-        opti.subject_to(opti.bounded(self.qd_min - slack, qdT, self.qd_max + slack))
+        cost += self.w_bounds * (cs.sumsqr(s_q[-1]) + cs.sumsqr(s_qd[-1]))
+        opti.subject_to(
+            opti.bounded(
+                self.q_min - hard_slack - s_q[-1],
+                qT,
+                self.q_max + hard_slack + s_q[-1],
+            )
+        )
+        opti.subject_to(
+            opti.bounded(
+                self.qd_min - hard_slack - s_qd[-1],
+                qdT,
+                self.qd_max + hard_slack + s_qd[-1],
+            )
+        )
         
         opti.minimize(cost)
         
