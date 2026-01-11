@@ -12,7 +12,7 @@ class BaseMPC:
     
     def __init__(self, dynamics, N, x_target=None, wx=50.0, wu=20.0, 
                  max_iter=30, warm_start=True, obstacles=None,
-                 obs_radius=0.5, safety_margin=0.3, env=None):
+                 obs_radius=0.3, safety_margin=0.1, env=None):
         self.dynamics = dynamics
         self.N = N
         
@@ -88,7 +88,7 @@ class BaseMPC:
                 dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
                 min_dist = self.obs_radius + self.safety_margin
                 # Barrier cost to keep distance > min_dist
-                cost += 100.0 / (dist_sq + 0.01)  # Inverse barrier
+                cost += 50.0 / (dist_sq + 0.1)  # Inverse barrier
         
         # Terminal cost
         terminal_error = X[-1][:2] - p_x_ref[-1][:2]

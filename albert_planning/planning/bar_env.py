@@ -226,7 +226,7 @@ class BarEnvironment(UrdfEnv):
         """Shared table and chair layout config for visuals and MPC obstacles."""
         return [
             {'pos': [-2.0, 1.0, 0.0], 'skip_chairs': [0, 1, 2, 3]},
-            {'pos': [-2.0, -3.0, 0.0], 'skip_chairs': []},
+            {'pos': [-2.0, -3.0, 0.0], 'skip_chairs': [2, 3]},
             {'pos': [-2.0, 6.0, 0.0], 'skip_chairs': []},
             {'pos': [3.0, 7.0, 0.0], 'skip_chairs': []},
             {'pos': [3.0, -5.0, 0.0], 'skip_chairs': []}

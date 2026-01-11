@@ -2,6 +2,7 @@
 High-level task planner for mobile manipulation.
 Sequential base → arm motion with smooth transitions.
 """
+import time
 import numpy as np
 import pybullet as p
 from typing import Optional, Tuple, Dict, List
@@ -23,6 +24,7 @@ class MobileManipulationTask:
         self.arm_indices = self._get_arm_indices()
         self.arm_pb_idxs = [robot._robot_joints[i] for i in self.arm_indices]
         self.ee_link_idx = self._get_ee_link_idx()
+        self.gripper_indices = [16, 17]
         
         # Controllers
         self.base_controller = None
@@ -109,6 +111,38 @@ class MobileManipulationTask:
         """Get end-effector position [x, y, z]."""
         state = p.getLinkState(self.robot._robot, self.ee_link_idx)
         return np.array(state[0])
+
+    def open_gripper(self, robot_id, target_pos=0.04, force=30.0):
+        """Open gripper fully."""
+        if not self.gripper_indices:
+            return
+        for idx in self.gripper_indices:
+            p.setJointMotorControl2(
+                robot_id,
+                idx,
+                controlMode=p.POSITION_CONTROL,
+                targetPosition=target_pos,
+                force=force,
+            )
+        for _ in range(50):
+            p.stepSimulation()
+            time.sleep(1./240.)
+
+    def close_gripper(self, robot_id, target_pos=0.0, force=30.0):
+        """Close gripper to grasp."""
+        if not self.gripper_indices:
+            return
+        for idx in self.gripper_indices:
+            p.setJointMotorControl2(
+                robot_id,
+                idx,
+                controlMode=p.POSITION_CONTROL,
+                targetPosition=target_pos,
+                force=force,
+            )
+        for _ in range(50):
+            p.stepSimulation()
+            time.sleep(1./240.)
                 
     def compute_base_goal_from_target(self, target_pos: np.ndarray, 
                                      approach_dist: float = 0.3) -> np.ndarray:
@@ -288,7 +322,7 @@ class MobileManipulationTask:
         
         return ref_window
     
-    def execute_arm_motion(self, target_ee_pos: np.ndarray, max_steps: int = 150,
+    def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
                           tolerance: float = 0.01, q_path: Optional[np.ndarray] = None) -> bool:
         """
         Execute arm motion to reach target end-effector position.
@@ -304,12 +338,13 @@ class MobileManipulationTask:
         """
         print(f"\n=== ARM MOTION ===")
         print(f"Target EE: {target_ee_pos}")
+        print(f" Orientation: {target_ee_rpy}")
         
         self.robot._mode = ControlMode.acceleration
         self.phase = "arm_moving"
         
         # Compute target joint configuration via IK
-        q_target = self._ik_target(target_ee_pos)
+        q_target = self._ik_target(target_ee_pos, target_ee_rpy)
         if q_target is None:
             print("⚠ IK failed")
             return False
@@ -464,7 +499,7 @@ class MobileManipulationTask:
         
         return ref_window
     
-    def _ik_target(self, target_ee_pos: np.ndarray) -> Optional[np.ndarray]:
+    def _ik_target(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray) -> Optional[np.ndarray]:
         """IK with verification (without corrupting robot state)."""
         try:
             robot_id = self.robot._robot
@@ -495,6 +530,7 @@ class MobileManipulationTask:
                 bodyUniqueId=robot_id,
                 endEffectorLinkIndex=ee_link_idx,
                 targetPosition=target_ee_pos,
+                targetOrientation=p.getQuaternionFromEuler(target_ee_rpy), #[0, -1.5708, 0]
                 lowerLimits=lower_limits,
                 upperLimits=upper_limits,
                 jointRanges=joint_ranges,
@@ -555,6 +591,7 @@ class MobileManipulationTask:
         print("✓ Transition complete")
     
     def execute_task(self, target_pos: np.ndarray, 
+                    target_ee_rpy: np.ndarray,
                     approach_dist: float = 0.6,
                     smooth_transition: bool = True,
                     global_path: Optional[List] = None,
@@ -564,6 +601,7 @@ class MobileManipulationTask:
         
         Args:
             target_pos: [x, y, z] target position (e.g., table)
+            target_rpy: [roll, pitch, yaw] target end-effector orientation
             approach_dist: base distance from target
             smooth_transition: enable smooth transition
             global_path: optional pre-computed path for base
@@ -588,13 +626,21 @@ class MobileManipulationTask:
         # Smooth transition
         if smooth_transition:
             self.execute_smooth_transition(delay_steps=20)
+
+        # Open gripper before arm motion
+        self.open_gripper(self.robot._robot)
+        print("Gripper opened.")
         
         # Phase 2: Arm motion
-        success = self.execute_arm_motion(target_pos, q_path=arm_path)
+        success = self.execute_arm_motion(target_pos, target_ee_rpy, q_path=arm_path)
         
         if not success:
             print("❌ Task failed: arm motion unsuccessful")
             return False
+
+        # Close gripper after arm motion
+        self.close_gripper(self.robot._robot)
+        print("Gripper closed.")
         
         self.phase = "done"
         print("\n" + "="*70)
