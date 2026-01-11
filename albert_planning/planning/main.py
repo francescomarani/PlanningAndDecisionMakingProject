@@ -54,7 +54,7 @@ Examples:
     parser.add_argument('--target_x', type=float, default=-0.3, help='Target X position [m]')
     parser.add_argument('--target_y', type=float, default=-0.5, help='Target Y position [m]')
     parser.add_argument('--target_z', type=float, default=1.0, help='Target Z position [m]')
-    parser.add_argument('--approach_dist', type=float, default=0.6, 
+    parser.add_argument('--approach_dist', type=float, default=0.8, 
                        help='Base distance from target [m]')
     
     # Planning

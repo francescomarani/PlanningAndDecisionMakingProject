@@ -88,7 +88,7 @@ class BaseMPC:
                 dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
                 min_dist = self.obs_radius + self.safety_margin
                 # Barrier cost to keep distance > min_dist
-                cost += 50.0 / (dist_sq + 0.1)  # Inverse barrier
+                cost += 100.0 / (dist_sq + 0.01)  # Inverse barrier
         
         # Terminal cost
         terminal_error = X[-1][:2] - p_x_ref[-1][:2]
