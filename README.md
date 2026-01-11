@@ -64,6 +64,7 @@ cd planning
 python main.py --config default --render --approach_dist 0.6 --target_x -1.5 --target_y 0.95 --target_z 0.9 --initial_x 0.0 --initial_y 0.0
 
 ```
+
 ```
 
 ## 🎮 Preset Configurations

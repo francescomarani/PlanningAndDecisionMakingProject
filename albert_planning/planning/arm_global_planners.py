@@ -171,6 +171,7 @@ class ArmPRMPlanner(ArmBasePlanner):
         self.samples.append(q_goal.copy())
         self.graph[goal_idx] = []
         
+
         # ✅ FIX #1: Connect to nearest neighbors WITHOUT distance threshold
         print("\n=== Connecting start/goal to roadmap ===")
         for pt, idx in [(q_start, start_idx), (q_goal, goal_idx)]:
@@ -209,11 +210,13 @@ class ArmPRMPlanner(ArmBasePlanner):
         
         while queue:
             f_cost, curr = heapq.heappop(queue)
+
             
             if curr in visited:
                 continue
             visited.add(curr)
             
+
             # Check if goal reached
             if curr == goal_idx:
                 # Reconstruct path
@@ -242,7 +245,7 @@ class ArmPRMPlanner(ArmBasePlanner):
                     g_score[neighbor] = tentative_g_score
                     f_score = tentative_g_score + heuristic(neighbor)
                     heapq.heappush(queue, (f_score, neighbor))
-        
+
         print("⚠ No arm path found")
         return None
 
@@ -275,9 +278,11 @@ class ArmRRTPlanner(ArmBasePlanner):
         if not self.is_free(q_start) or not self.is_free(q_goal):
             return None
         
+
         for i, pb_idx in enumerate(self.arm_pb_idxs):
             p.resetJointState(self.robot._robot, pb_idx, q_start[i])
         
+
         print(f"\nArm RRT: Planning with max_iter={max_iter}...")
         
         self.tree = [q_start.copy()]

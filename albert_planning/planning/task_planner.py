@@ -36,7 +36,7 @@ class MobileManipulationTask:
         
         # State
         self.phase = "idle"  # idle, base_moving, arm_moving, done
-        
+
         # ✅ Gripper state tracking
         self.gripper_closed = False  # Track if gripper should stay closed
         self.gripper_target_pos = 0.04  # Current target position (0.04=open, 0.0=closed)
@@ -189,6 +189,7 @@ class MobileManipulationTask:
         
         return np.array([base_pos[0], base_pos[1], theta])
     
+    
     def compute_ee_orientation(self, target_pos: np.ndarray, 
                               grasp_type: str = 'top_down') -> np.ndarray:
         """
@@ -244,12 +245,12 @@ class MobileManipulationTask:
         print(f"\n=== BASE MOTION ===")
         print(f"Goal: {goal_pos}")
         
+
         # ✅ Initialize tracking
         self.base_history['goal'] = goal_pos
         self.base_history['mode'] = "tracker" if path is not None else "planner"
         self.base_history['global_path'] = path
         self.t_start = 0.0
-        
         self.robot._mode = ControlMode.velocity
         
         if path is not None:
@@ -321,6 +322,7 @@ class MobileManipulationTask:
             action[0] = u_base[0]
             action[1] = u_base[1]
             
+
             # ✅ Track control
             self.base_history['controls'].append(u_base.copy())
             
@@ -328,6 +330,7 @@ class MobileManipulationTask:
             
             # ✅ Update time
             self.t_start += self.dt
+
             
             # Check convergence
             distance = np.linalg.norm(x_current[:2] - goal_pos[:2])
@@ -379,11 +382,13 @@ class MobileManipulationTask:
         
         return ref_window
     
+
     def execute_arm_motion(self, target_ee_pos: np.ndarray, 
                           target_ee_rpy: Optional[np.ndarray] = None,
                           max_steps: int = 300,
                           tolerance: float = 0.01, 
                           q_path: Optional[np.ndarray] = None) -> bool:
+
         """
         Execute arm motion to reach target end-effector position.
         
@@ -445,7 +450,7 @@ class MobileManipulationTask:
             
             # Find path from current to target
             q_path = self.arm_planner.find_path(q_current, q_target)
-            
+    
             
             # Reset robot back to current config after planning
             for i, jid in enumerate(self.arm_pb_idxs):
@@ -473,6 +478,7 @@ class MobileManipulationTask:
                 
                 print(f"✓ Tracking processed path: {q_path.shape[0]} waypoints\n")
                 print("THE PATH IS:", q_path)
+
             else:
                 print(f"Tracking path without processing: {q_path.shape[0]} waypoints\n")
             
@@ -497,6 +503,7 @@ class MobileManipulationTask:
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
+
             
             if mode == "tracking" and q_path is not None:
                 # Extract reference window for MPC
@@ -518,9 +525,11 @@ class MobileManipulationTask:
             # Solve MPC
             u_arm, q_next, qd_next, _ = self.arm_controller.solve(q_current, qd_current)
             
+
             # ✅ Track acceleration
             self.arm_history['joint_accelerations'].append(u_arm.copy())
             
+
             # Apply control (only arm moves)
             action = np.zeros(self.total_action_dim)
             action[self.arm_indices] = u_arm
@@ -532,6 +541,7 @@ class MobileManipulationTask:
             
             # Check convergence
             ee_current = self.get_ee_pose()
+
             ee_error = np.linalg.norm(ee_current - target_ee_pos)
 
             if ee_error < tolerance:
@@ -567,6 +577,7 @@ class MobileManipulationTask:
         
         return ref_window
     
+
     def _ik_target(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray) -> Optional[np.ndarray]:
         """IK with verification (without corrupting robot state)."""
         try:
@@ -588,6 +599,7 @@ class MobileManipulationTask:
             
             for jid in arm_joints:
                 info = p.getJointInfo(robot_id, jid)
+
                 lower_limits.append(info[8])
                 upper_limits.append(info[9])
                 joint_ranges.append(info[9] - info[8])
@@ -659,6 +671,7 @@ class MobileManipulationTask:
             # Zero control to let base settle
             action = np.zeros(self.total_action_dim)
             ob, _, _, _, _ = self.env.step(action)
+
         
         print("✓ Transition complete")
     
@@ -686,7 +699,6 @@ class MobileManipulationTask:
         print("\n" + "="*70)
         print("MOBILE MANIPULATION TASK")
         print("="*70)
-        
         
         # Phase 1: Base motion
         base_goal = self.compute_base_goal_from_target(target_pos, approach_dist)
@@ -720,7 +732,7 @@ class MobileManipulationTask:
         # Close gripper after arm motion
         self.close_gripper(self.robot._robot)
         print("Gripper closed.")
-        
+      
         self.phase = "done"
         print("\n" + "="*70)
         print("✓ TASK COMPLETED")

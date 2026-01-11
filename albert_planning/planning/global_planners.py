@@ -310,8 +310,7 @@ class RRTPlanner(BasePlanner):
 class RRTStarPlanner(BasePlanner):
     """RRT* planner with asymptotic optimality for 2D base motion.
 
-    Uses OptimalNode inner class for proper cost propagation during rewiring,
-    based on pybullet_planning implementation.
+    Uses OptimalNode inner class for proper cost propagation during rewiring.
     """
 
     class OptimalNode:
@@ -355,6 +354,7 @@ class RRTStarPlanner(BasePlanner):
         super().__init__(bounds, robot_radius, step_size, robot_id)
         self.nodes = []
 
+
     def nearest(self, pos: Tuple[float, float]) -> 'RRTStarPlanner.OptimalNode':
         """Find nearest node to position."""
         best_node = None
@@ -395,12 +395,14 @@ class RRTStarPlanner(BasePlanner):
     def find_path(self, start: Tuple, goal: Tuple,
                   max_iter: int = 2000, goal_bias: float = 0.1) -> List[Tuple]:
         """Find optimal path using RRT*."""
+
         if not self.is_free(start):
             print("RRT*: Start position is obstructed!")
             return []
         if not self.is_free(goal):
             print("RRT*: Goal position is obstructed!")
             return []
+
 
         print(f"RRT*: Planning with max_iter={max_iter}, goal_bias={goal_bias}...")
 
@@ -479,6 +481,7 @@ class RRTStarPlanner(BasePlanner):
             if it % 500 == 0 and it > 0:
                 print(f"  RRT* iteration {it}/{max_iter}, tree size: {len(self.nodes)}")
 
+
         # Return path
         if goal_node is not None:
             path = goal_node.retrace()
@@ -510,9 +513,6 @@ class RRTStarPlanner(BasePlanner):
             p.addUserDebugLine([path[i][0], path[i][1], 0.1],
                                [path[i+1][0], path[i+1][1], 0.1],
                                [0, 1, 0], lineWidth=3)
-
-
-
 
 
 def get_planner(planner_type: str, bounds, robot_radius=0.35, robot_id=None) -> BasePlanner:
