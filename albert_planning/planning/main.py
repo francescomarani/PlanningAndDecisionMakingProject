@@ -5,7 +5,7 @@ import argparse
 import numpy as np
 import warnings
 from urdfenvs.robots.generic_urdf.generic_diff_drive_robot import GenericDiffDriveRobot
-from bar_env import BarEnvironment
+from bar_env import BarEnvironment, BOTTLE_POSES
 
 from dynamics import DifferentialDriveDynamics, ManipulatorDynamics
 from global_planners import get_planner
@@ -56,6 +56,8 @@ Examples:
     parser.add_argument('--target_x', type=float, default=-0.3, help='Target X position [m]')
     parser.add_argument('--target_y', type=float, default=-0.5, help='Target Y position [m]')
     parser.add_argument('--target_z', type=float, default=1.0, help='Target Z position [m]')
+    parser.add_argument('--bottle_pose', type=int, default=None,
+                       help='Use bottle pose index for target and spawn (from BOTTLE_POSES)')
     parser.add_argument('--approach_dist', type=float, default=0.8, 
                        help='Base distance from target [m]')
     
@@ -138,6 +140,13 @@ Examples:
             if hasattr(args, key) and getattr(args, key) == parser.get_default(key):
                 setattr(args, key, value)
                 print(f"  {key} = {value}")
+
+    if args.bottle_pose is not None:
+        if args.bottle_pose < 0 or args.bottle_pose >= len(BOTTLE_POSES):
+            raise ValueError(f"Invalid bottle_pose {args.bottle_pose}, available: 0-{len(BOTTLE_POSES) - 1}")
+        bottle_pos = BOTTLE_POSES[args.bottle_pose]
+        args.target_x, args.target_y, args.target_z = bottle_pos
+        print(f"Using bottle pose {args.bottle_pose}: {bottle_pos}")
     
     return args
 
@@ -198,8 +207,14 @@ def setup_environment(args):
             facing_direction='-y',
         )
     ]
-
-    env = BarEnvironment(dt=args.dt, robots=robots, render=args.render)
+    
+    bottle_pose_index = args.bottle_pose if args.bottle_pose is not None else 0
+    env = BarEnvironment(
+        dt=args.dt,
+        robots=robots,
+        render=args.render,
+        bottle_pose_index=bottle_pose_index,
+    )
     ob, info = env.reset(
         pos=np.array([-4.0, 8.0, 0.2, 0.0, 0.0, 0.0, -1.5, 0.0, 1.8, 0.5])
     )

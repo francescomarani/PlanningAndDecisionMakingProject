@@ -8,6 +8,7 @@ import pybullet as p
 from typing import Optional, Tuple, Dict, List
 from tqdm import tqdm
 from urdfenvs.urdf_common.generic_robot import ControlMode
+from bar_env import BOTTLE_POSES
 
 # In case file metrics.py donesn't work: 
 try:
@@ -186,6 +187,15 @@ class MobileManipulationTask:
                 targetPosition=target_pos,
                 force=force,
             )
+        q_hold, _ = self.get_arm_state()
+        for jid, q in zip(self.arm_pb_idxs, q_hold):
+            p.setJointMotorControl2(
+                robot_id,
+                jid,
+                controlMode=p.POSITION_CONTROL,
+                targetPosition=q,
+                force=80.0,
+            )
         for _ in range(50):
             p.stepSimulation()
             time.sleep(1./240.)
@@ -261,7 +271,7 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                            tolerance: float = 0.25, path: Optional[List] = None, gripper_force: bool = False) -> bool:
+                            tolerance: float = 0.1, path: Optional[List] = None, gripper_force: bool = False) -> bool:
 
         """
         Execute base motion to goal.
@@ -816,7 +826,7 @@ class MobileManipulationTask:
             print(f"New arm target position: {arm_target_pos}")
         
         # Phase 2: Arm motion a bit higher
-        arm_target_pos[2] += 0.25
+        arm_target_pos[2] += 0.3
         success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
         
         if not success:
@@ -824,26 +834,86 @@ class MobileManipulationTask:
             return False
 
         # Phase 2.5: Arm motion a precise down to grasp
-        arm_target_pos[2] -= 0.25
+        arm_target_pos[2] -= 0.2
         success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
 
         # Close gripper after arm motion
         self.close_gripper(self.robot._robot)
         print("Gripper closed.")
 
+        arm_target_pos[2] += 0.3
+        success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path, gripper_force=True)
+
         # Phase 3: Retract arm to safe location
-        success = self.execute_arm_motion(ee_position_before, target_ee_rpy, q_path=arm_path, gripper_force=True)
+        # success = self.execute_arm_motion(ee_position_before, target_ee_rpy, q_path=arm_path, gripper_force=True)
 
         if not success:
             print("❌ Task failed: arm motion unsuccessful")
             return False
-        
-        #Phase 4: Moving base backwards to retreat from table
-        success = self.execute_base_motion([0, -2, 0], path=global_path, gripper_force=True)
-        
-        if not success:
-            print("❌ Task failed: base motion unsuccessful")
-            return False
+
+        # Phase 4: Move to place location and release
+        if len(BOTTLE_POSES) < 2:
+            print("⚠ No bottle_pose 1 available, skipping place phase")
+        else:
+            place_target = np.array(BOTTLE_POSES[1])
+            print(f"\n🎯 Place target (bottle_pose 1): {place_target}")
+
+            place_base_goal = self.compute_base_goal_from_target(place_target, approach_dist)
+            print(f"\n🎯 Computed place base goal: {place_base_goal}")
+
+            # New base motion to place location
+            success = self.execute_base_motion(place_base_goal, path=None, gripper_force=True)
+            if not success:
+                print("❌ Task failed: base motion to place unsuccessful")
+                return False
+
+            # Smooth transition
+            # if smooth_transition:
+            #     self.execute_smooth_transition(delay_steps=20)
+
+            # Save EE position before arm motion
+            place_ee_before = self.get_ee_pose()
+            print(f"EE position before place motion: {place_ee_before}")
+
+            # Compute EE orientation if not provided
+            place_ee_rpy = self.compute_ee_orientation(
+                place_target,
+                grasp_type='top_down',
+                origin_xy=place_ee_before[:2],
+            )
+
+            # Offset arm target so the bottle sits between the fingers
+            place_arm_target = place_target.copy()
+            place_dir = place_arm_target[:2] - place_ee_before[:2]
+            place_norm = np.linalg.norm(place_dir)
+            if place_norm > 1e-6:
+                place_dir = place_dir / place_norm
+                offset = float(self.config.get('arm_goal_offset', 0.1))
+                place_arm_target[:2] -= place_dir * offset
+                print(f"Adjusted place arm target by {offset:.3f}m along approach direction")
+
+            # Arm motion a bit higher
+            place_arm_target[2] += 0.3
+            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
+            if not success:
+                print("❌ Task failed: arm motion to place unsuccessful")
+                return False
+            
+            place_arm_target[2] -= 0.2
+            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
+
+            # Open gripper after arm motion
+            self.open_gripper(self.robot._robot)
+            print("Gripper opened.")
+
+             # Phase 3: Retract arm to safe location
+            # success = self.execute_arm_motion(place_ee_before, place_ee_rpy, q_path=arm_path)
+
+            # Return base to initial position
+            success = self.execute_base_motion(original_base_pos, path=None)
+            if not success:
+                print("❌ Task failed: base motion to place unsuccessful")
+                return False
 
         self.phase = "done"
         print("\n" + "="*70)

@@ -7,6 +7,11 @@ from urdfenvs.urdf_common.generic_robot import GenericRobot
 from urdfenvs.urdf_common.urdf_env import UrdfEnv
 from mpscenes.obstacles.box_obstacle import BoxObstacle
 
+BOTTLE_POSES = [
+    [-1.55, 1.0, 0.75],
+    [-1.9, -2.5, 0.75],
+]
+
 
 
 class DynamicObstacle:
@@ -132,6 +137,7 @@ class BarEnvironment(UrdfEnv):
         bar_cabinet_urdf: str = "urdfenvs/bar_cabinet/bar_cabinet.urdf",
         barstool_urdf: str = "urdfenvs/barstool/barstool.urdf",
         bottle_urdf: str = "urdfenvs/bottle/bottle.urdf",
+        bottle_pose_index: Optional[int] = None,
         chair_urdf_prefix: str = "urdfenvs/chair/chair_table",
         table_urdf_prefix: str = "urdfenvs/round_table/round_table",
         auto_setup_scene: bool = True,
@@ -158,6 +164,8 @@ class BarEnvironment(UrdfEnv):
             Path to barstool URDF file
         bottle_urdf : str
             Path to bottle URDF file
+        bottle_pose_index : int, optional
+            Index into BOTTLE_POSES for where to place the bottle
         chair_urdf_prefix : str
             Prefix for chair URDF files (will append _{counter}.urdf)
         table_urdf_prefix : str
@@ -185,6 +193,7 @@ class BarEnvironment(UrdfEnv):
 
         self.barstool_urdf = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
         self.bar_cabinet_urdf = str((PROJECT_ROOT / "urdfenvs/bar_cabinet/bar_cabinet.urdf").resolve())
+        self.bottle_pose_index = 0 if bottle_pose_index is None else int(bottle_pose_index)
         self.chair_urdf_prefix = str((PROJECT_ROOT / "urdfenvs/chair/chair_table").resolve())
         self.table_urdf_prefix = str((PROJECT_ROOT / "urdfenvs/round_table/round_table").resolve())
         self.bottle_urdf = str((PROJECT_ROOT / "urdfenvs/bottle/bottle.urdf").resolve())
@@ -359,7 +368,7 @@ class BarEnvironment(UrdfEnv):
         """Shared table and chair layout config for visuals and MPC obstacles."""
         return [
             {'pos': [-2.0, 1.0, 0.0], 'skip_chairs': [0, 1, 2, 3]},
-            {'pos': [-2.0, -3.0, 0.0], 'skip_chairs': [2, 3]},
+            {'pos': [-2.0, -3.0, 0.0], 'skip_chairs': [0, 2, 3]},
             {'pos': [-2.0, 6.0, 0.0], 'skip_chairs': []},
             {'pos': [3.0, 7.0, 0.0], 'skip_chairs': []},
             {'pos': [3.0, -5.0, 0.0], 'skip_chairs': []}
@@ -604,8 +613,11 @@ class BarEnvironment(UrdfEnv):
     def _load_bottles(self) -> None:
         """Load bottles on top of a table."""
         try:
-            # Place on top of the table at [-2.0, 1.0, 0.0]
-            bottle_pos = [-1.55, 1.0, 0.75]
+            bottle_pos = BOTTLE_POSES[0]
+            if 0 <= self.bottle_pose_index < len(BOTTLE_POSES):
+                bottle_pos = BOTTLE_POSES[self.bottle_pose_index]
+            else:
+                print(f"⚠ Invalid bottle_pose_index {self.bottle_pose_index}, using 0")
             bottle_id = p.loadURDF(
                 self.bottle_urdf,
                 bottle_pos,

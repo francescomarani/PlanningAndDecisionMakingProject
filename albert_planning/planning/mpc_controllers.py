@@ -108,7 +108,7 @@ class BaseMPC:
             for obs in self.obstacles:
                 obs_x, obs_y = obs[:2]
                 dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
-                cost += 30.0 / (dist_sq + 0.1) 
+                cost += 20.0 / (dist_sq + 0.1) 
 
             # === VELOCITY OBSTACLES ===
             # Predict obstacle position at timestep k and add barrier cost
