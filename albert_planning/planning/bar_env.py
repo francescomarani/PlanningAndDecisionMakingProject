@@ -9,7 +9,7 @@ from mpscenes.obstacles.box_obstacle import BoxObstacle
 
 BOTTLE_POSES = [
     [-1.55, 1.0, 0.75],
-    [-1.9, -2.5, 0.75],
+    [-1.5, -3, 0.75],
 ]
 
 

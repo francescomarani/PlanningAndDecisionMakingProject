@@ -58,6 +58,8 @@ Examples:
     parser.add_argument('--target_z', type=float, default=1.0, help='Target Z position [m]')
     parser.add_argument('--bottle_pose', type=int, default=None,
                        help='Use bottle pose index for target and spawn (from BOTTLE_POSES)')
+    parser.add_argument('--bottle_final_pose', type=int, default=1,
+                       help='Use bottle pose index for final place target (from BOTTLE_POSES)')
     parser.add_argument('--approach_dist', type=float, default=0.8, 
                        help='Base distance from target [m]')
     
@@ -147,6 +149,13 @@ Examples:
         bottle_pos = BOTTLE_POSES[args.bottle_pose]
         args.target_x, args.target_y, args.target_z = bottle_pos
         print(f"Using bottle pose {args.bottle_pose}: {bottle_pos}")
+
+    if args.bottle_final_pose is not None:
+        if args.bottle_final_pose < 0 or args.bottle_final_pose >= len(BOTTLE_POSES):
+            raise ValueError(
+                f"Invalid bottle_final_pose {args.bottle_final_pose}, available: 0-{len(BOTTLE_POSES) - 1}"
+            )
+        print(f"Using bottle_final_pose {args.bottle_final_pose}: {BOTTLE_POSES[args.bottle_final_pose]}")
     
     return args
 
@@ -436,6 +445,7 @@ def main():
         'smooth_points': 100,  # For path processing
         'arm_prm_samples': args.arm_prm_samples,  # For roadmap building in execute_arm_motion
         'arm_prm_k_neighbors': args.arm_prm_k_neighbors,
+        'bottle_final_pose': args.bottle_final_pose,
     }
 
     task = MobileManipulationTask(env, robot, args.dt, config)

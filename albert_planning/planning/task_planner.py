@@ -271,7 +271,7 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                            tolerance: float = 0.1, path: Optional[List] = None, gripper_force: bool = False) -> bool:
+                            tolerance: float = 0.05, path: Optional[List] = None, gripper_force: bool = False) -> bool:
 
         """
         Execute base motion to goal.
@@ -392,8 +392,8 @@ class MobileManipulationTask:
             action = np.zeros(self.total_action_dim)
             action[0] = u_base[0]
             action[1] = u_base[1]
-            action[9] = -2.5 if gripper_force else 0.0  # Gripper force
-            action[10] = -2.5 if gripper_force else 0.0  # Gripper force
+            action[9] = -3.5 if gripper_force else 0.0  # Gripper force
+            action[10] = -3.5 if gripper_force else 0.0  # Gripper force
             
 
             # ✅ Track control
@@ -606,8 +606,8 @@ class MobileManipulationTask:
             # Apply control (only arm moves)
             action = np.zeros(self.total_action_dim)
             action[self.arm_indices] = u_arm
-            action[9] = -2.5 if gripper_force else 0.0  # Gripper force
-            action[10] = -2.5 if gripper_force else 0.0  # Gripper force
+            action[9] = -3.5 if gripper_force else 0.0  # Gripper force
+            action[10] = -3.5 if gripper_force else 0.0  # Gripper force
             
             ob, _, _, _, _ = self.env.step(action)
             
@@ -852,11 +852,16 @@ class MobileManipulationTask:
             return False
 
         # Phase 4: Move to place location and release
-        if len(BOTTLE_POSES) < 2:
-            print("⚠ No bottle_pose 1 available, skipping place phase")
+        place_pose_index = self.config.get('bottle_final_pose', 1)
+        if place_pose_index is None:
+            print("⚠ bottle_final_pose not set, skipping place phase")
         else:
-            place_target = np.array(BOTTLE_POSES[1])
-            print(f"\n🎯 Place target (bottle_pose 1): {place_target}")
+            place_pose_index = int(place_pose_index)
+            if place_pose_index < 0 or place_pose_index >= len(BOTTLE_POSES):
+                print(f"⚠ Invalid bottle_final_pose {place_pose_index}, skipping place phase")
+                return False
+            place_target = np.array(BOTTLE_POSES[place_pose_index])
+            print(f"\n🎯 Place target (bottle_pose {place_pose_index}): {place_target}")
 
             place_base_goal = self.compute_base_goal_from_target(place_target, approach_dist)
             print(f"\n🎯 Computed place base goal: {place_base_goal}")
@@ -906,8 +911,9 @@ class MobileManipulationTask:
             self.open_gripper(self.robot._robot)
             print("Gripper opened.")
 
-             # Phase 3: Retract arm to safe location
-            # success = self.execute_arm_motion(place_ee_before, place_ee_rpy, q_path=arm_path)
+            # Phase 3: Retract arm to safe location
+            place_arm_target[2] += 0.3
+            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
 
             # Return base to initial position
             success = self.execute_base_motion(original_base_pos, path=None)
