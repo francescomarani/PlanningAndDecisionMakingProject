@@ -228,7 +228,7 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                           tolerance: float = 0.2, path: Optional[List] = None) -> bool:
+                           tolerance: float = 0.1, path: Optional[List] = None) -> bool:
         """
         Execute base motion to goal.
         

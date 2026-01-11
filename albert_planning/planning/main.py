@@ -103,7 +103,7 @@ Examples:
     # Limits
     parser.add_argument('--base_max_steps', type=int, default=800, help='Base max steps')
     parser.add_argument('--arm_max_steps', type=int, default=300, help='Arm max steps')
-    parser.add_argument('--base_tolerance', type=float, default=0.2, help='Base position tolerance [m]')
+    parser.add_argument('--base_tolerance', type=float, default=0.1, help='Base position tolerance [m]')
     parser.add_argument('--arm_tolerance', type=float, default=0.01, help='Arm EE tolerance [m]')
     
     args = parser.parse_args()
@@ -185,7 +185,7 @@ def setup_environment(args):
             wheel_radius=0.08,
             wheel_distance=0.494,
             spawn_rotation=0,
-            facing_direction='y',
+            facing_direction='-y',
         )
     ]
     
