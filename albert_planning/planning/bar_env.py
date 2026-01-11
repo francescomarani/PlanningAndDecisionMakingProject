@@ -114,8 +114,8 @@ class BarEnvironment(UrdfEnv):
     BAR_POS = [3.0, 0.0, 0.4]
     BAR_SIZE = [0.6, 5, 0.8]
 
-    ROOM_SIZE_y = 20.0 
-    ROOM_SIZE_x = 10.0 
+    ROOM_SIZE_x = 20.0 
+    ROOM_SIZE_y = 10.0 
 
     WALL_HEIGHT = 1.0
     WALL_THICKNESS = 0.1
@@ -726,10 +726,10 @@ class BarEnvironment(UrdfEnv):
         # World bounds (with margin)
         margin = 1.0
         self._dynamic_obs_bounds = (
-            -self.ROOM_SIZE_VERT / 2 + margin,
-            self.ROOM_SIZE_VERT / 2 - margin,
-            -self.ROOM_SIZE_HORIZ / 2 + margin,
-            self.ROOM_SIZE_HORIZ / 2 - margin
+            -self.ROOM_SIZE_y / 2 + margin,
+            self.ROOM_SIZE_y / 2 - margin,
+            -self.ROOM_SIZE_x / 2 + margin,
+            self.ROOM_SIZE_x / 2 - margin
         )
 
         n_obstacles = min(n_obstacles, self.MAX_DYNAMIC_OBSTACLES)
