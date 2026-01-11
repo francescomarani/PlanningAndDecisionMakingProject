@@ -28,7 +28,7 @@ class BaseMPC:
         
         # Obstacle avoidance
         self.env = env
-        # self.obstacles = obstacles if obstacles is not None else []
+        self.obstacles = obstacles if obstacles is not None else []
         self.obs_radius = obs_radius
         self.safety_margin = safety_margin
         self.use_soft_constraints = use_soft_constraints
@@ -88,11 +88,11 @@ class BaseMPC:
             opti.subject_to(opti.bounded(self.dynamics.x_min[1], X[k][1], self.dynamics.x_max[1]))
         
             # Obstacle avoidance (soft constraint with barrier)
-            # for obs in self.obstacles:
-            #     obs_x, obs_y = obs[:2]
-            #     dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
-            #     # Barrier cost to keep distance > min_dist
-            #     cost += 30.0 / (dist_sq + 0.1)  # Inverse barrier
+            for obs in self.obstacles:
+                obs_x, obs_y = obs[:2]
+                dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
+                # Barrier cost to keep distance > min_dist
+                cost += 30.0 / (dist_sq + 0.1)  # Inverse barrier
         
         # Terminal cost
         terminal_error = X[-1][:2] - p_x_ref[-1][:2]
@@ -101,8 +101,8 @@ class BaseMPC:
         # COLLISION AVOIDANCE - Use obstacles from environment
         # =====================================================================
         
-        self.obstacles = self.env.get_obstacles() if self.env is not None else []
-        if len(self.obstacles) > 0:
+        # self.obstacles = self.env.get_obstacles() if self.env is not None else []
+        if len(self.obstacles) > 0 and False:
             total_clearance = self.robot_radius + self.safety_margin
             
             for k in range(N + 1):

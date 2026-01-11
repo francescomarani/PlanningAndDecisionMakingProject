@@ -286,6 +286,9 @@ class MobileManipulationTask:
         else:
             print(f"Direct MPC to goal")
             mode = "direct"
+            # Ensure MPC uses the current goal for direct planning
+            self.base_controller.x_ref_traj = None
+            self.base_controller.x_target = goal_pos
         
         self.phase = "base_moving"
         print("BASE STARTING POSITION:", self.get_base_position())
@@ -764,11 +767,11 @@ class MobileManipulationTask:
             return False
         
         #Phase 4: Moving base backwards to retreat from table
-        # success = self.execute_base_motion([0, -2, 0], path=global_path, gripper_force=True)
+        success = self.execute_base_motion([0, -2, 0], path=global_path, gripper_force=True)
         
-        # if not success:
-        #     print("❌ Task failed: base motion unsuccessful")
-        #     return False
+        if not success:
+            print("❌ Task failed: base motion unsuccessful")
+            return False
 
         self.phase = "done"
         print("\n" + "="*70)
