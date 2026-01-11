@@ -185,7 +185,7 @@ def setup_environment(args):
             wheel_radius=0.08,
             wheel_distance=0.494,
             spawn_rotation=0,
-            facing_direction='y',
+            facing_direction='-y',
         )
     ]
     
