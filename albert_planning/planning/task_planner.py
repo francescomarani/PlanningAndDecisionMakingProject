@@ -236,7 +236,7 @@ class MobileManipulationTask:
         if not self.gripper_indices:
             return
         
-        # ✅ Update state
+        #  Update state
         self.gripper_closed = True
         self.gripper_target_pos = target_pos
         self.gripper_force = force
@@ -263,41 +263,31 @@ class MobileManipulationTask:
             p.stepSimulation()
             time.sleep(1./240.)
                 
-    def compute_base_goal_from_target(self, target_pos: np.ndarray,
-                                    approach_dist: float = 0.3,
-                                    side: str = "left") -> np.ndarray:
+    def compute_base_goal_from_target(self, target_pos: np.ndarray, 
+                                     approach_dist: float = 0.3) -> np.ndarray:
         """
-        Compute base goal position with sideways approach.
-
+        Compute base goal position to reach target with arm.
+        
         Args:
-            target_pos: [x, y, z]
-            approach_dist: lateral distance from target
-            side: "left" or "right"
-
+            target_pos: [x, y, z] target position
+            approach_dist: distance from target for base
+        
         Returns:
-            [x, y, theta]
+            [x, y, theta] base goal
         """
-        target_xy = np.array(target_pos[:2])
-
-        # Direction from origin → target (or replace with base→target if available)
-        direction = target_xy
-        direction /= np.linalg.norm(direction) + 1e-6
-
-        # Perpendicular direction
-        if side == "left":
-            sideways = np.array([-direction[1], direction[0]])   # +90°
+        # Simple approach: position base at approach_dist from target
+        direction = np.array([target_pos[0], target_pos[1]])
+        direction_norm = np.linalg.norm(direction)
+        
+        if direction_norm > 0:
+            direction = direction / direction_norm
         else:
-            sideways = np.array([direction[1], -direction[0]])   # -90°
-
-        # Base position sideways from target
-        base_pos = target_xy + sideways * approach_dist
-
-        # Base always faces the target
-        theta = np.arctan2(target_xy[1] - base_pos[1],
-                        target_xy[0] - base_pos[0])
-
+            direction = np.array([1.0, 0.0])
+        
+        base_pos = np.array([target_pos[0], target_pos[1]]) - direction * approach_dist
+        theta = np.arctan2(target_pos[1] - base_pos[1], target_pos[0] - base_pos[0])
+        
         return np.array([base_pos[0], base_pos[1], theta])
-
     
     
     def compute_ee_orientation(self, target_pos: np.ndarray, 
@@ -381,7 +371,7 @@ class MobileManipulationTask:
             if self.base_planner is not None:
                 from global_planners import shortcut_path, smooth_path
                 print("Processing path...")
-                smooth_points = self.config.get('smooth_points', 50)
+                smooth_points = self.config.get('smooth_points', 100)
                 
                 # Shortcut
                 # path = shortcut_path(path, self.base_planner, max_iterations=50)
@@ -491,7 +481,6 @@ class MobileManipulationTask:
         
         print(f"⚠ Base motion timeout (distance = {distance:.3f}m)")
         return False
-    
     
     def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
                           tolerance: float = 0.02, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
@@ -645,7 +634,7 @@ class MobileManipulationTask:
             
             ob, _, _, _, _ = self.env.step(action)
             
-            # ✅ Update time
+            # Update time
             self.t_start += self.dt
             
             # Check convergence
