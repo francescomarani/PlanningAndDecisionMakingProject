@@ -298,26 +298,16 @@ Available presets include:
 The following figures compare different global planning algorithms for base navigation:
 
 #### PRM (Probabilistic Roadmap)
-![PRM Path Planning](images/results/base_prm_path.png)
+![PRM Path Planning](readme_imgs/results/PRM_sampling_map.png)
 *Figure 3: PRM generates a roadmap of collision-free configurations, providing fast queries once built*
 
 #### RRT (Rapidly-exploring Random Tree)
-![RRT Path Planning](images/results/base_rrt_path.png)
+![RRT Path Planning](readme_imgs/results/RRT_sampling_map.png)
 *Figure 4: RRT explores the space incrementally, finding paths quickly but with suboptimal length*
 
 #### RRT* (Optimal RRT)
-![RRT* Path Planning](images/results/base_rrt_star_path.png)
+![RRT* Path Planning](readme_imgs/results/RRT_star_sampling_map.png)
 *Figure 5: RRT* refines the tree to converge toward optimal paths, trading computation time for path quality*
-
-### Arm Motion Planning
-
-#### MPC Trajectory Tracking
-![Arm MPC Results](images/results/arm_mpc_trajectory.png)
-*Figure 6: Arm joint trajectories and end-effector path during pick-and-place operation*
-
-#### End-Effector Path
-![End-Effector Path](images/results/arm_ee_path_3d.png)
-*Figure 7: 3D visualization of end-effector trajectory from start to grasp position*
 
 ### Performance Metrics
 
