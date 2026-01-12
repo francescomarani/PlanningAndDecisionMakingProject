@@ -39,7 +39,7 @@ Examples:
     )
     
     # Config preset
-    parser.add_argument('--config', type=str, default='both_tracker_prm',
+    parser.add_argument('--config', type=str, default='default',
                        help='Use preset configuration (see --list_configs)')
     parser.add_argument('--list_configs', action='store_true',
                        help='List all available preset configurations and exit')
@@ -60,7 +60,7 @@ Examples:
                        help='Use bottle pose index for target and spawn (from BOTTLE_POSES)')
     parser.add_argument('--bottle_final_pose', type=int, default=1,
                        help='Use bottle pose index for final place target (from BOTTLE_POSES)')
-    parser.add_argument('--approach_dist', type=float, default=0.8, 
+    parser.add_argument('--approach_dist', type=float, default=0.5, 
                        help='Base distance from target [m]')
     
     # Planning
