@@ -9,7 +9,7 @@ from mpscenes.obstacles.box_obstacle import BoxObstacle
 
 BOTTLE_POSES = [
     [-1.55, 1.0, 0.75],
-    [-1.9, -2.55, 0.75],
+    [-1.9, -2.60, 0.85]
 ]
 
 
@@ -257,6 +257,7 @@ class BarEnvironment(UrdfEnv):
         wall_size_vert = [self.WALL_THICKNESS, self.ROOM_SIZE_x, self.WALL_HEIGHT]
         
         # Bar counter obstacle
+        
         bar_dict = {
             'type': 'box',
             'geometry': {
@@ -269,9 +270,10 @@ class BarEnvironment(UrdfEnv):
             'movable': False,
         }
         obstacles.append(BoxObstacle(name=f"bar_counter", content_dict=bar_dict))
-        # # ------- Bar counter obstacle - divided in small squares ----
-        # bar_x, bar_y, bar_z = self.BAR_POS
-        # bar_len_x, bar_len_y, bar_height = self.BAR_SIZE # [0.6, 5.0, 0.8]
+        """
+        # ------- Bar counter obstacle - divided in small squares ----
+        bar_x, bar_y, bar_z = self.BAR_POS
+        bar_len_x, bar_len_y, bar_height = self.BAR_SIZE # [0.6, 5.0, 0.8]
         
         # # We want roughly 0.5m segments along the Y axis
         # segment_size_y = 0.5
@@ -284,21 +286,21 @@ class BarEnvironment(UrdfEnv):
         #     # Calculate Y center for this segment
         #     current_y = start_y + (i * segment_size_y)
             
-        #     bar_counter_dict = {
-        #         'type': 'box',
-        #         'geometry': {
-        #             'position': [bar_x, current_y, bar_z],
-        #             'length': bar_len_x,      # Keep original width (0.6)
-        #             'width': segment_size_y,  # 1.0m length
-        #             'height': bar_height,
-        #         },
-        #         'rgba': [0.6, 0.4, 0.2, 1.0],
-        #         'movable': False,
-        #     }
-        #     # Add segment as a unique obstacle
-        #     obstacles.append(BoxObstacle(name=f"bar_segment_{i}", content_dict=bar_counter_dict))
-
-
+            bar_counter_dict = {
+                'type': 'box',
+                'geometry': {
+                    'position': [bar_x, current_y, bar_z],
+                    'length': bar_len_x,      # Keep original width (0.6)
+                    'width': segment_size_y,  # 1.0m length
+                    'height': bar_height,
+                },
+                'rgba': [0.6, 0.4, 0.2, 1.0],
+                'movable': False,
+            }
+            # Add segment as a unique obstacle
+            obstacles.append(BoxObstacle(name=f"bar_segment_{i}", content_dict=bar_counter_dict))
+        """
+        
         
         # Wall obstacle dictionaries
         wall_dicts = [
