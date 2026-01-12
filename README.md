@@ -93,7 +93,7 @@ Note: The `main.py` run commands in this section are untested; please validate i
 **Reach the bottle with base + arm using the default planner preset**
 
 ```bash
-python main.py --config default --render --target_x -1.55 --target_y 1.0 --target_z 1.5
+python main.py --config tracker_rrt_star  --render --approach_dist 0.6 --target_x -1.55 --target_y 1.0 --target_z 0.75 --initial_x 4.0  --initial_y 2.0
 ```
 
 **How it works:**
