@@ -1,10 +1,107 @@
 import numpy as np
 import pybullet as p
 import os
-from typing import List, Optional
+import random
+from typing import List, Optional, Tuple
 from urdfenvs.urdf_common.generic_robot import GenericRobot
 from urdfenvs.urdf_common.urdf_env import UrdfEnv
 from mpscenes.obstacles.box_obstacle import BoxObstacle
+
+BOTTLE_POSES = [
+    [-1.55, 1.0, 0.75],
+    [-1.9, -2.55, 0.75],
+]
+
+
+
+class DynamicObstacle:
+    """
+    A dynamic obstacle (cylinder) that moves at constant velocity.
+    Spawns in a free position, moves in a random direction,
+    and bounces off static obstacles/walls.
+    """
+
+    def __init__(self, radius: float = 0.25, height: float = 1.8, speed: float = 0.4):
+        self.radius = radius
+        self.height = height
+        self.speed = speed
+        self.body_id: Optional[int] = None
+        self.position: np.ndarray = np.zeros(2)  # (x, y)
+        self.velocity: np.ndarray = np.zeros(2)  # (vx, vy)
+
+    # Orientation for upright barstool (90 deg rotation around x-axis)
+    ORIENTATION = None  # Will be set on first use
+
+    def spawn(self, position: Tuple[float, float], body_id: int,
+              direction: Optional[Tuple[float, float]] = None):
+        """Activate a pre-created obstacle body at position."""
+        self.position = np.array(position)
+        self.body_id = body_id
+
+        # Initialize orientation once
+        if DynamicObstacle.ORIENTATION is None:
+            DynamicObstacle.ORIENTATION = p.getQuaternionFromEuler([1.57, 0, 0])
+
+        if direction is None:
+            angle = random.uniform(0, 2 * np.pi)
+            direction = (np.cos(angle), np.sin(angle))
+
+        dir_vec = np.array(direction)
+        dir_vec = dir_vec / (np.linalg.norm(dir_vec) + 1e-6)
+        self.velocity = dir_vec * self.speed
+
+        # Move pre-created body to position with correct orientation
+        p.resetBasePositionAndOrientation(
+            self.body_id,
+            [self.position[0], self.position[1], 0.0],
+            DynamicObstacle.ORIENTATION
+        )
+
+    def update(self, dt: float, bounds: Tuple[float, float, float, float], check_collision_fn) -> None:
+        """Update position, bounce off walls and static obstacles."""
+        if self.body_id is None:
+            return
+
+        x_min, x_max, y_min, y_max = bounds
+        new_pos = self.position + self.velocity * dt
+
+        # Bounce on walls
+        if new_pos[0] - self.radius < x_min:
+            new_pos[0] = x_min + self.radius
+            self.velocity[0] = abs(self.velocity[0])
+        elif new_pos[0] + self.radius > x_max:
+            new_pos[0] = x_max - self.radius
+            self.velocity[0] = -abs(self.velocity[0])
+
+        if new_pos[1] - self.radius < y_min:
+            new_pos[1] = y_min + self.radius
+            self.velocity[1] = abs(self.velocity[1])
+        elif new_pos[1] + self.radius > y_max:
+            new_pos[1] = y_max - self.radius
+            self.velocity[1] = -abs(self.velocity[1])
+
+        # Bounce on static obstacles
+        if check_collision_fn(new_pos[0], new_pos[1], self.radius, exclude_body=self.body_id):
+            self.velocity = -self.velocity
+        else:
+            self.position = new_pos
+
+        p.resetBasePositionAndOrientation(
+            self.body_id,
+            [self.position[0], self.position[1], 0.0],
+            DynamicObstacle.ORIENTATION
+        )
+
+    def remove(self):
+        """Remove obstacle from simulation."""
+        if self.body_id is not None:
+            p.removeBody(self.body_id)
+            self.body_id = None
+
+    def get_state(self) -> Tuple[np.ndarray, np.ndarray, float]:
+        """Return (position, velocity, radius)."""
+        return self.position.copy(), self.velocity.copy(), self.radius
+
 
 
 class BarEnvironment(UrdfEnv):
@@ -19,10 +116,12 @@ class BarEnvironment(UrdfEnv):
     """
     
     # --- Room and Bar Constants ---
-    BAR_POS = [3.0, 0.0, 0.4]
+    BAR_POS = [2.0, 0.0, 0.4]
     BAR_SIZE = [0.6, 5, 0.8]
+
     ROOM_SIZE_x = 20.0 
-    ROOM_SIZE_y = 10.0
+    ROOM_SIZE_y = 10.0 
+
     WALL_HEIGHT = 1.0
     WALL_THICKNESS = 0.1
     
@@ -38,6 +137,7 @@ class BarEnvironment(UrdfEnv):
         bar_cabinet_urdf: str = "urdfenvs/bar_cabinet/bar_cabinet.urdf",
         barstool_urdf: str = "urdfenvs/barstool/barstool.urdf",
         bottle_urdf: str = "urdfenvs/bottle/bottle.urdf",
+        bottle_pose_index: Optional[int] = None,
         chair_urdf_prefix: str = "urdfenvs/chair/chair_table",
         table_urdf_prefix: str = "urdfenvs/round_table/round_table",
         auto_setup_scene: bool = True,
@@ -64,6 +164,8 @@ class BarEnvironment(UrdfEnv):
             Path to barstool URDF file
         bottle_urdf : str
             Path to bottle URDF file
+        bottle_pose_index : int, optional
+            Index into BOTTLE_POSES for where to place the bottle
         chair_urdf_prefix : str
             Prefix for chair URDF files (will append _{counter}.urdf)
         table_urdf_prefix : str
@@ -82,14 +184,20 @@ class BarEnvironment(UrdfEnv):
             num_sub_steps=num_sub_steps,
             observation_checking=observation_checking
         )
-        
+
         # Store URDF paths
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        self.bar_cabinet_urdf = os.path.join(base_dir, bar_cabinet_urdf)
-        self.barstool_urdf = os.path.join(base_dir, barstool_urdf)
-        self.bottle_urdf = os.path.join(base_dir, bottle_urdf)
-        self.chair_urdf_prefix = os.path.join(base_dir, chair_urdf_prefix)
-        self.table_urdf_prefix = os.path.join(base_dir, table_urdf_prefix)
+        from pathlib import Path
+
+        THIS_FILE = Path(__file__).resolve()
+        PROJECT_ROOT = THIS_FILE.parents[1]  # planning/ -> albert_planning/ (1 livello sopra)
+
+        self.barstool_urdf = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
+        self.bar_cabinet_urdf = str((PROJECT_ROOT / "urdfenvs/bar_cabinet/bar_cabinet.urdf").resolve())
+        self.bottle_pose_index = 0 if bottle_pose_index is None else int(bottle_pose_index)
+        self.chair_urdf_prefix = str((PROJECT_ROOT / "urdfenvs/chair/chair_table").resolve())
+        self.table_urdf_prefix = str((PROJECT_ROOT / "urdfenvs/round_table/round_table").resolve())
+        self.bottle_urdf = str((PROJECT_ROOT / "urdfenvs/bottle/bottle.urdf").resolve())
+
         self.furniture_as_obstacles = furniture_as_obstacles
         
         # Counters for unique URDFs
@@ -127,7 +235,10 @@ class BarEnvironment(UrdfEnv):
         
         # Always load visual furniture
         self._load_furniture()
-        
+
+        # Pre-create dynamic obstacle bodies (hidden underground)
+        self._precreate_dynamic_obstacles()
+
         print("=" * 50)
         print("Bar Environment setup complete!")
         print("=" * 50)
@@ -138,6 +249,8 @@ class BarEnvironment(UrdfEnv):
         These will be registered in the environment's obstacle dictionary
         for collision detection and are suitable for MPC planning.
         """
+        obstacles = [] # initializing obstacle list
+
         wall_offset_horiz = self.ROOM_SIZE_x / 2.0
         wall_offset_vert = self.ROOM_SIZE_y / 2.0
         wall_size_horiz = [self.ROOM_SIZE_y, self.WALL_THICKNESS, self.WALL_HEIGHT]
@@ -155,6 +268,37 @@ class BarEnvironment(UrdfEnv):
             'rgba': [0.6, 0.4, 0.2, 1.0],
             'movable': False,
         }
+        obstacles.append(BoxObstacle(name=f"bar_counter", content_dict=bar_dict))
+        # # ------- Bar counter obstacle - divided in small squares ----
+        # bar_x, bar_y, bar_z = self.BAR_POS
+        # bar_len_x, bar_len_y, bar_height = self.BAR_SIZE # [0.6, 5.0, 0.8]
+        
+        # # We want roughly 0.5m segments along the Y axis
+        # segment_size_y = 0.5
+        # num_segments = int(bar_len_y / segment_size_y) 
+        
+        # # Calculate start Y position (bottom of the bar)
+        # start_y = bar_y - (bar_len_y / 2) + (segment_size_y / 2)
+        
+        # for i in range(num_segments):
+        #     # Calculate Y center for this segment
+        #     current_y = start_y + (i * segment_size_y)
+            
+        #     bar_counter_dict = {
+        #         'type': 'box',
+        #         'geometry': {
+        #             'position': [bar_x, current_y, bar_z],
+        #             'length': bar_len_x,      # Keep original width (0.6)
+        #             'width': segment_size_y,  # 1.0m length
+        #             'height': bar_height,
+        #         },
+        #         'rgba': [0.6, 0.4, 0.2, 1.0],
+        #         'movable': False,
+        #     }
+        #     # Add segment as a unique obstacle
+        #     obstacles.append(BoxObstacle(name=f"bar_segment_{i}", content_dict=bar_counter_dict))
+
+
         
         # Wall obstacle dictionaries
         wall_dicts = [
@@ -208,10 +352,7 @@ class BarEnvironment(UrdfEnv):
             },
         ]
         
-        # Create obstacles list
-        obstacles = []
-        obstacles.append(BoxObstacle(name="bar_table", content_dict=bar_dict))
-        
+        # Add walls to obstacle list
         for i, wall_dict in enumerate(wall_dicts):
             wall_names = ["wall_top", "wall_bottom", "wall_right", "wall_left"]
             obstacles.append(BoxObstacle(name=wall_names[i], content_dict=wall_dict))
@@ -226,12 +367,12 @@ class BarEnvironment(UrdfEnv):
         """Shared table and chair layout config for visuals and MPC obstacles."""
         return [
             {'pos': [-2.0, 1.0, 0.0], 'skip_chairs': [0, 1, 2, 3]},
-            {'pos': [-2.0, -3.0, 0.0], 'skip_chairs': [2, 3]},
+            {'pos': [-2.0, -3.0, 0.0], 'skip_chairs': [0, 2, 3]},
             {'pos': [-2.0, 6.0, 0.0], 'skip_chairs': []},
             {'pos': [3.0, 7.0, 0.0], 'skip_chairs': []},
             {'pos': [3.0, -5.0, 0.0], 'skip_chairs': []}
         ]
-
+    
     def _add_furniture_obstacles(self) -> None:
         """
         Add simplified furniture as box obstacles for MPC collision avoidance.
@@ -246,12 +387,13 @@ class BarEnvironment(UrdfEnv):
         furniture_obstacles = []
         
         # === BARSTOOLS (as small boxes) ===
-        barstool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+        # barstool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+        barstool_positions = [-1.0, 0.0, 1.0]
         for y in barstool_positions:
             stool_dict = {
                 'type': 'box',
                 'geometry': {
-                    'position': [2.3, y, 0.3],
+                    'position': [1.3, y, 0.3],
                     'width': 0.4,
                     'height': 0.6,
                     'length': 0.4,
@@ -267,6 +409,7 @@ class BarEnvironment(UrdfEnv):
         table_configs = self._get_table_configs()
         for i, config in enumerate(table_configs):
             pos = config['pos']
+
             # Use cylinder for round tables (more accurate)
             table_dict = {
                 'type': 'cylinder',
@@ -299,6 +442,7 @@ class BarEnvironment(UrdfEnv):
             for chair_idx, (offset, angle) in enumerate(chair_configs):
                 if chair_idx in skip_chairs:
                     continue
+
                 chair_dict = {
                     'type': 'box',
                     'geometry': {
@@ -319,7 +463,8 @@ class BarEnvironment(UrdfEnv):
                 chair_counter += 1
         
         # === CABINETS ===
-        cabinet_positions = [0.0, 1.0, -1.0]
+        # cabinet_positions = [0.0, 1.0, -1.0]
+        cabinet_positions = [0.0]
         for y in cabinet_positions:
             cabinet_dict = {
                 'type': 'box',
@@ -356,15 +501,17 @@ class BarEnvironment(UrdfEnv):
         self._load_cabinets()
         self._load_table_groups()
         self._load_bottles()
+
     
     def _load_barstools(self) -> None:
         """Load barstools along the bar counter."""
         try:
-            stool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+            # stool_positions = [0.0, 1.0, -1.0, 2.0, -2.0]
+            stool_positions = [-1.0, 0.0, 1.0]
             for y in stool_positions:
                 body_id = p.loadURDF(
                     self.barstool_urdf, 
-                    [2.3, y, 0.0], 
+                    [1.3, y, 0.0], 
                     p.getQuaternionFromEuler([1.57, 0, 0]), 
                     useFixedBase=True
                 )
@@ -377,7 +524,8 @@ class BarEnvironment(UrdfEnv):
     def _load_cabinets(self) -> None:
         """Load storage cabinets behind the bar."""
         try:
-            cabinet_positions = [0.0, 1.0, -1.0]
+            # cabinet_positions = [0.0, 1.0, -1.0]
+            cabinet_positions = [0.0]
             for y in cabinet_positions:
                 body_id = p.loadURDF(
                     self.bar_cabinet_urdf, 
@@ -397,6 +545,7 @@ class BarEnvironment(UrdfEnv):
         Each table has up to 4 chairs (top, bottom, left, right).
         """
         table_configs = self._get_table_configs()
+
         
         for config in table_configs:
             self._load_table_group(**config)
@@ -459,11 +608,15 @@ class BarEnvironment(UrdfEnv):
         except Exception as e:
             print(f"✗ Error loading table group at {pos}: {e}")
 
+
     def _load_bottles(self) -> None:
         """Load bottles on top of a table."""
         try:
-            # Place on top of the table at [-2.0, 1.0, 0.0]
-            bottle_pos = [-1.55, 1.0, 0.75]
+            bottle_pos = BOTTLE_POSES[0]
+            if 0 <= self.bottle_pose_index < len(BOTTLE_POSES):
+                bottle_pos = BOTTLE_POSES[self.bottle_pose_index]
+            else:
+                print(f"⚠ Invalid bottle_pose_index {self.bottle_pose_index}, using 0")
             bottle_id = p.loadURDF(
                 self.bottle_urdf,
                 bottle_pos,
@@ -487,6 +640,7 @@ class BarEnvironment(UrdfEnv):
         for obst_id in obstacles.keys():
             for link_idx in body_links:
                 p.setCollisionFilterPair(body_id, obst_id, link_idx, -1, 0)
+
 
     def clear_furniture(self) -> None:
         """
@@ -555,13 +709,160 @@ class BarEnvironment(UrdfEnv):
     def get_furniture_count(self) -> dict:
         """
         Get count of furniture items in the scene.
-        
+
         Returns
         -------
         dict
             Dictionary with counts for each furniture category
         """
         return {
-            category: len(body_ids) 
+
+            category: len(body_ids)
             for category, body_ids in self.furniture_bodies.items()
         }
+
+    # =========================================================================
+    # DYNAMIC OBSTACLES
+    # =========================================================================
+
+    MAX_DYNAMIC_OBSTACLES = 5  # Pre-create this many obstacle bodies
+
+    def _precreate_dynamic_obstacles(self) -> None:
+        """Pre-create dynamic obstacle bodies (hidden underground) during init."""
+        from pathlib import Path
+        THIS_FILE = Path(__file__).resolve()
+        PROJECT_ROOT = THIS_FILE.parents[1]
+        # Use barstool URDF for now (known to render correctly)
+        urdf_path = str((PROJECT_ROOT / "urdfenvs/barstool/barstool.urdf").resolve())
+
+        self._precreated_obstacle_bodies: List[int] = []
+        self._precreated_obstacles_used: List[bool] = []
+
+        # Correct orientation for barstools (rotated 90 deg around x)
+        orientation = p.getQuaternionFromEuler([1.57, 0, 0])
+
+        for i in range(self.MAX_DYNAMIC_OBSTACLES):
+            body_id = p.loadURDF(
+                urdf_path,
+                [0, 0, -100],  # Hidden underground
+                orientation,
+                useFixedBase=False
+            )
+            self._precreated_obstacle_bodies.append(body_id)
+            self._precreated_obstacles_used.append(False)
+
+        print(f"✓ Pre-created {self.MAX_DYNAMIC_OBSTACLES} dynamic obstacle bodies")
+
+    def spawn_dynamic_obstacles(self, n_obstacles: int = 3, speed: float = 0.4,
+                                 radius: float = 0.25, robot_id: Optional[int] = None) -> None:
+        """
+        Spawn dynamic obstacles in free positions.
+
+        Args:
+            n_obstacles: Number of obstacles to spawn
+            speed: Movement speed [m/s]
+            radius: Obstacle radius [m]
+            robot_id: Robot body ID to avoid when spawning
+        """
+        self.dynamic_obstacles: List[DynamicObstacle] = []
+        self._dynamic_obs_robot_id = robot_id
+
+        # World bounds (with margin)
+        margin = 1.0
+        self._dynamic_obs_bounds = (
+            -self.ROOM_SIZE_y / 2 + margin,
+            self.ROOM_SIZE_y / 2 - margin,
+            -self.ROOM_SIZE_x / 2 + margin,
+            self.ROOM_SIZE_x / 2 - margin
+        )
+
+        n_obstacles = min(n_obstacles, self.MAX_DYNAMIC_OBSTACLES)
+        print(f"\n=== Spawning {n_obstacles} dynamic obstacles ===")
+
+        spawned = 0
+        for i in range(n_obstacles):
+            if spawned >= len(self._precreated_obstacle_bodies):
+                print(f"  No more pre-created bodies available")
+                break
+
+            pos = self._find_free_position(radius, robot_id)
+            if pos is not None:
+                # Get a pre-created body
+                body_id = self._precreated_obstacle_bodies[spawned]
+
+                obs = DynamicObstacle(radius=radius, height=1.8, speed=speed)
+                obs.spawn(pos, body_id)
+                self.dynamic_obstacles.append(obs)
+                spawned += 1
+
+                print(f"  Obstacle {i+1}: pos=({pos[0]:.2f}, {pos[1]:.2f}), "
+                      f"vel=({obs.velocity[0]:.2f}, {obs.velocity[1]:.2f})")
+            else:
+                print(f"  Obstacle {i+1}: Could not find free position, skipped")
+
+        print(f"  Total spawned: {len(self.dynamic_obstacles)}")
+
+    def _find_free_position(self, radius: float, robot_id: Optional[int],
+                            max_attempts: int = 100) -> Optional[Tuple[float, float]]:
+        """Find a free position for spawning."""
+        x_min, x_max, y_min, y_max = self._dynamic_obs_bounds
+
+        for _ in range(max_attempts):
+            x = random.uniform(x_min, x_max)
+            y = random.uniform(y_min, y_max)
+            if not self._check_position_collision(x, y, radius, robot_id):
+                return (x, y)
+        return None
+
+    def _check_position_collision(self, x: float, y: float, radius: float,
+                                   exclude_body: Optional[int] = None) -> bool:
+        """Check if position collides with static obstacles."""
+        aabb_min = [x - radius, y - radius, 0.1]
+        aabb_max = [x + radius, y + radius, 1.5]
+
+        overlaps = p.getOverlappingObjects(aabb_min, aabb_max)
+        if overlaps:
+            for body_id, _ in overlaps:
+                if exclude_body is not None and body_id == exclude_body:
+                    continue
+                if self._dynamic_obs_robot_id is not None and body_id == self._dynamic_obs_robot_id:
+                    continue
+                try:
+                    body_name = p.getBodyInfo(body_id)[1].decode('utf-8')
+                    if "floor" not in body_name.lower() and "plane" not in body_name.lower():
+                        return True
+                except:
+                    return True
+        return False
+
+    def update_dynamic_obstacles(self) -> None:
+        """Update all dynamic obstacles (call each simulation step)."""
+        if not hasattr(self, 'dynamic_obstacles') or not self.dynamic_obstacles:
+            return
+
+        for obs in self.dynamic_obstacles:
+            obs.update(self._dt, self._dynamic_obs_bounds, self._check_position_collision)
+
+    def get_dynamic_obstacles_state(self) -> List[Tuple[np.ndarray, np.ndarray, float]]:
+        """
+        Get state of all dynamic obstacles for MPC.
+
+        Returns:
+            List of (position, velocity, radius) tuples
+        """
+        if not hasattr(self, 'dynamic_obstacles') or not self.dynamic_obstacles:
+            return []
+        return [obs.get_state() for obs in self.dynamic_obstacles]
+
+    def remove_dynamic_obstacles(self) -> None:
+        """Remove all dynamic obstacles."""
+        if hasattr(self, 'dynamic_obstacles'):
+            for obs in self.dynamic_obstacles:
+                obs.remove()
+            self.dynamic_obstacles = []
+            print("Removed all dynamic obstacles")
+
+    def step(self, action):
+        """Override step to update dynamic obstacles automatically."""
+        self.update_dynamic_obstacles()
+        return super().step(action)

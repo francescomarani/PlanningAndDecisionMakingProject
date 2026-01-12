@@ -21,7 +21,7 @@ class DifferentialDriveDynamics:
         
         # Input limits
         self.u_min = np.array([-0.6, -1.5])
-        self.u_max = np.array([ 0.6,  1.5])
+        self.u_max = np.array([ 0.9,  1.5])
 
     def continuous_dynamics(self, x, u):
         """Continuous-time dynamics dx/dt = f(x, u)."""

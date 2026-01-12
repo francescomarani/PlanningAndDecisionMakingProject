@@ -5,7 +5,7 @@ import argparse
 import numpy as np
 import warnings
 from urdfenvs.robots.generic_urdf.generic_diff_drive_robot import GenericDiffDriveRobot
-from bar_env import BarEnvironment
+from bar_env import BarEnvironment, BOTTLE_POSES
 
 from dynamics import DifferentialDriveDynamics, ManipulatorDynamics
 from global_planners import get_planner
@@ -13,6 +13,8 @@ from arm_global_planners import get_arm_planner
 from mpc_controllers import BaseMPC, ArmMPC
 from task_planner import MobileManipulationTask
 import pybullet as p
+
+from metrics import TrialMetrics 
 
 
 def parse_args():
@@ -54,6 +56,10 @@ Examples:
     parser.add_argument('--target_x', type=float, default=-0.3, help='Target X position [m]')
     parser.add_argument('--target_y', type=float, default=-0.5, help='Target Y position [m]')
     parser.add_argument('--target_z', type=float, default=1.0, help='Target Z position [m]')
+    parser.add_argument('--bottle_pose', type=int, default=None,
+                       help='Use bottle pose index for target and spawn (from BOTTLE_POSES)')
+    parser.add_argument('--bottle_final_pose', type=int, default=1,
+                       help='Use bottle pose index for final place target (from BOTTLE_POSES)')
     parser.add_argument('--approach_dist', type=float, default=0.8, 
                        help='Base distance from target [m]')
     
@@ -105,6 +111,14 @@ Examples:
     parser.add_argument('--arm_max_steps', type=int, default=300, help='Arm max steps')
     parser.add_argument('--base_tolerance', type=float, default=0.1, help='Base position tolerance [m]')
     parser.add_argument('--arm_tolerance', type=float, default=0.01, help='Arm EE tolerance [m]')
+
+    # Dynamic obstacles
+    parser.add_argument('--dynamic_obstacles', type=int, default=0,
+                       help='Number of dynamic obstacles to spawn (0 = disabled)')
+    parser.add_argument('--dynamic_obs_speed', type=float, default=0.4,
+                       help='Speed of dynamic obstacles [m/s]')
+    parser.add_argument('--dynamic_obs_radius', type=float, default=0.25,
+                       help='Radius of dynamic obstacles [m]')
     
     args = parser.parse_args()
     
@@ -128,6 +142,20 @@ Examples:
             if hasattr(args, key) and getattr(args, key) == parser.get_default(key):
                 setattr(args, key, value)
                 print(f"  {key} = {value}")
+
+    if args.bottle_pose is not None:
+        if args.bottle_pose < 0 or args.bottle_pose >= len(BOTTLE_POSES):
+            raise ValueError(f"Invalid bottle_pose {args.bottle_pose}, available: 0-{len(BOTTLE_POSES) - 1}")
+        bottle_pos = BOTTLE_POSES[args.bottle_pose]
+        args.target_x, args.target_y, args.target_z = bottle_pos
+        print(f"Using bottle pose {args.bottle_pose}: {bottle_pos}")
+
+    if args.bottle_final_pose is not None:
+        if args.bottle_final_pose < 0 or args.bottle_final_pose >= len(BOTTLE_POSES):
+            raise ValueError(
+                f"Invalid bottle_final_pose {args.bottle_final_pose}, available: 0-{len(BOTTLE_POSES) - 1}"
+            )
+        print(f"Using bottle_final_pose {args.bottle_final_pose}: {BOTTLE_POSES[args.bottle_final_pose]}")
     
     return args
 
@@ -189,10 +217,28 @@ def setup_environment(args):
         )
     ]
     
-    env = BarEnvironment(dt=args.dt, robots=robots, render=args.render)
+    bottle_pose_index = args.bottle_pose if args.bottle_pose is not None else 0
+    env = BarEnvironment(
+        dt=args.dt,
+        robots=robots,
+        render=args.render,
+        bottle_pose_index=bottle_pose_index,
+    )
     ob, info = env.reset(
         pos=np.array([-4.0, 8.0, 0.2, 0.0, 0.0, 0.0, -1.5, 0.0, 1.8, 0.5])
     )
+
+    # Spawn dynamic obstacles if requested
+    if args.dynamic_obstacles > 0:
+        robot_id = robots[0]._robot
+        env.spawn_dynamic_obstacles(
+            n_obstacles=args.dynamic_obstacles,
+            speed=args.dynamic_obs_speed,
+            radius=args.dynamic_obs_radius,
+            robot_id=robot_id
+        )
+        print(f"\n  Spawned {args.dynamic_obstacles} dynamic obstacles (speed={args.dynamic_obs_speed} m/s)")
+
     return env, robots[0], ob
 
 
@@ -399,15 +445,19 @@ def main():
         'smooth_points': 100,  # For path processing
         'arm_prm_samples': args.arm_prm_samples,  # For roadmap building in execute_arm_motion
         'arm_prm_k_neighbors': args.arm_prm_k_neighbors,
+        'bottle_final_pose': args.bottle_final_pose,
     }
+
     task = MobileManipulationTask(env, robot, args.dt, config)
     
-    # Setup controllers
     base_controller, global_path = setup_base_controller(args, env, robot, task)
-    arm_controller, arm_path = setup_arm_controller(args, robot, task)  # ← Pass task!
+    arm_controller, arm_path = setup_arm_controller(args, robot, task) # ← Pass task!
     
+    # Assign controllers to task
     task.base_controller = base_controller
     task.arm_controller = arm_controller
+
+    print(f"\n✓ Setup complete")
     
     print(f"\n✓ Setup complete")
     print(f"\nExecution Plan:")
@@ -423,7 +473,9 @@ def main():
     else:
         print(f"     → Direct MPC planning to IK target")
     
-    # Execute task
+
+    # --- EXECUTE TASK ---
+    # Define Targets
     target_pos = np.array([args.target_x, args.target_y, args.target_z])
     target_ee_rpy = None  # Free orientation
     success = task.execute_task(
@@ -435,7 +487,7 @@ def main():
         arm_path=arm_path  # Pass arm path
     )
     
-    # ✅ Generate plots
+    # --- PLOTTING ---
     if success:
         print("\n" + "="*70)
         print("GENERATING PLOTS")
@@ -506,11 +558,9 @@ def main():
         print("✓ All plots generated")
     
     # Cleanup
-    # env.close()
-    import time
+    env.close()
     if success:
         print("\n✓ Simulation completed successfully")
-        time.sleep(200000)
         return 0
     else:
         print("\n❌ Simulation failed")

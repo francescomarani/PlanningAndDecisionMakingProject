@@ -8,7 +8,22 @@ import pybullet as p
 from typing import Optional, Tuple, Dict, List
 from tqdm import tqdm
 from urdfenvs.urdf_common.generic_robot import ControlMode
+from bar_env import BOTTLE_POSES
 
+# In case file metrics.py donesn't work: 
+try:
+    from metrics import TrialMetrics
+except ImportError:
+    print("Warning: metrics.py not found. Metrics will be disabled.")
+    TrialMetrics = None  # Prevent NameError later
+
+# =========================================================
+# METRICS CONFIGURATION
+# Set to 1 to enable metrics recording and printing.
+# Set to 0 to run normally without overhead.
+# =========================================================
+IS_METRICS_ENABLED = 1
+# =========================================================
 
 def get_reference_window_lookahead(path: np.ndarray, x_current: np.ndarray, 
                                    N: int, lookahead_dist: float = 1.0) -> np.ndarray:
@@ -73,6 +88,19 @@ class MobileManipulationTask:
         self.dt = dt
         self.config = config
         
+        # --- METRICS INITIALIZATION ---
+        self.metrics = None
+        if IS_METRICS_ENABLED and TrialMetrics is not None:
+            self.metrics = TrialMetrics()
+            print("Metrics Collection: ENABLED")
+        else:
+            print("Metrics Collection: DISABLED")
+
+        # Metrics Internal State
+        self.last_pos = np.zeros(2)
+        self.stuck_counter = 0
+        # -----------------------------
+        
         # Robot info
         self.total_action_dim = env.n()
         self.arm_indices = self._get_arm_indices()
@@ -90,7 +118,7 @@ class MobileManipulationTask:
         
         # State
         self.phase = "idle"  # idle, base_moving, arm_moving, done
-        
+
         # ✅ Gripper state tracking
         self.gripper_closed = False  # Track if gripper should stay closed
         self.gripper_target_pos = 0.04  # Current target position (0.04=open, 0.0=closed)
@@ -171,7 +199,7 @@ class MobileManipulationTask:
         state = p.getLinkState(self.robot._robot, self.ee_link_idx)
         return np.array(state[0])
 
-    def open_gripper(self, robot_id, target_pos=0.04, force=30.0):
+    def open_gripper(self, robot_id, target_pos=0.06, force=50.0):
         """Open gripper fully."""
         if not self.gripper_indices:
             return
@@ -190,7 +218,16 @@ class MobileManipulationTask:
                 targetPosition=target_pos,
                 force=force,
             )
-        for _ in range(50):
+        q_hold, _ = self.get_arm_state()
+        for jid, q in zip(self.arm_pb_idxs, q_hold):
+            p.setJointMotorControl2(
+                robot_id,
+                jid,
+                controlMode=p.POSITION_CONTROL,
+                targetPosition=q,
+                force=80.0,
+            )
+        for _ in range(60):
             p.stepSimulation()
             time.sleep(1./240.)
 
@@ -212,6 +249,15 @@ class MobileManipulationTask:
                 controlMode=p.POSITION_CONTROL,
                 targetPosition=target_pos,
                 force=force,
+            )
+        q_hold, _ = self.get_arm_state()
+        for jid, q in zip(self.arm_pb_idxs, q_hold):
+            p.setJointMotorControl2(
+                robot_id,
+                jid,
+                controlMode=p.POSITION_CONTROL,
+                targetPosition=q,
+                force=80.0,
             )
         for _ in range(50):
             p.stepSimulation()
@@ -252,6 +298,7 @@ class MobileManipulationTask:
 
         return np.array([base_pos[0], base_pos[1], theta])
 
+    
     
     def compute_ee_orientation(self, target_pos: np.ndarray, 
                               grasp_type: str = 'top_down',
@@ -297,7 +344,7 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                            tolerance: float = 0.25, path: Optional[List] = None, gripper_force: bool = False) -> bool:
+                            tolerance: float = 0.2, path: Optional[List] = None, gripper_force: bool = False) -> bool:
 
         """
         Execute base motion to goal.
@@ -314,13 +361,18 @@ class MobileManipulationTask:
         print(f"\n=== BASE MOTION ===")
         print(f"Goal: {goal_pos}")
         
+
         # ✅ Initialize tracking
         self.base_history['goal'] = goal_pos
         self.base_history['mode'] = "tracker" if path is not None else "planner"
         self.base_history['global_path'] = path
         self.t_start = 0.0
-        
         self.robot._mode = ControlMode.velocity
+
+        # --- METRICS: Start Execution Timer ---
+        if self.metrics:
+            self.metrics.start_execution()
+        # --------------------------------------
         
         if path is not None:
             print(f"Raw path: {len(path)} waypoints")
@@ -328,7 +380,6 @@ class MobileManipulationTask:
             # Process path: shortcut + smooth
             if self.base_planner is not None:
                 from global_planners import shortcut_path, smooth_path
-                
                 print("Processing path...")
                 smooth_points = self.config.get('smooth_points', 50)
                 
@@ -364,6 +415,20 @@ class MobileManipulationTask:
         for t in tqdm(range(max_steps), desc="Base motion"):
             x_current = self.get_base_position()
             
+            # --- METRICS: CHECK STAGNATION (Local Minima) ---
+            if self.metrics:
+                dist_moved = np.linalg.norm(x_current[:2] - self.last_pos)
+                if dist_moved < 0.002: # 2mm
+                    self.stuck_counter += 1
+                else:
+                    self.stuck_counter = 0
+                self.last_pos = x_current[:2]
+                
+                if self.stuck_counter > 200:
+                    print("!! Robot Stuck (Local Minima) !!")
+                    self.metrics.robustness_fail = True
+            # -----------------------------------------------
+
             # ✅ Track state BEFORE control
             self.base_history['time'].append(self.t_start)
             self.base_history['positions'].append(x_current.copy())
@@ -383,6 +448,13 @@ class MobileManipulationTask:
                 self.base_controller.x_ref_traj = None  # Clear any previous trajectory
                 u_base, _, _ = self.base_controller.solve(x_current)
             
+
+            # --- METRICS: LOG PHYSICS ---
+            if self.metrics:
+                self.metrics.log_step(u_base[0], u_base[1], x_current[0], x_current[1], self.dt)
+            # ----------------------------
+
+
             # Apply control
             action = np.zeros(self.total_action_dim)
             action[0] = u_base[0]
@@ -390,13 +462,20 @@ class MobileManipulationTask:
             action[9] = -2.5 if gripper_force else 0.0  # Gripper force
             action[10] = -2.5 if gripper_force else 0.0  # Gripper force
             
+
             # ✅ Track control
             self.base_history['controls'].append(u_base.copy())
-            
             ob, _, _, _, _ = self.env.step(action)
             
             # ✅ Update time
             self.t_start += self.dt
+
+            # --- METRICS: COUNT COLLISIONS ---
+            if self.metrics:
+                contacts = p.getContactPoints(bodyA=self.robot._robot)
+                if any(c[6][2] > 0.05 for c in contacts): # Filter floor
+                    self.metrics.collision_static += 1
+            # ---------------------------------
             
             # Check convergence
             distance = np.linalg.norm(x_current[:2] - goal_pos[:2])
@@ -415,7 +494,7 @@ class MobileManipulationTask:
     
     
     def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
-                          tolerance: float = 0.015, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
+                          tolerance: float = 0.02, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
         """
         Execute arm motion to reach target end-effector position.
         
@@ -477,7 +556,7 @@ class MobileManipulationTask:
             
             # Find path from current to target
             q_path = self.arm_planner.find_path(q_current, q_target)
-            
+    
             
             # Reset robot back to current config after planning
             for i, jid in enumerate(self.arm_pb_idxs):
@@ -505,6 +584,7 @@ class MobileManipulationTask:
                 
                 print(f"✓ Tracking processed path: {q_path.shape[0]} waypoints\n")
                 print("THE PATH IS:", q_path)
+
             else:
                 print(f"Tracking path without processing: {q_path.shape[0]} waypoints\n")
             
@@ -529,7 +609,8 @@ class MobileManipulationTask:
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
-                print(f"           Joint positions = {q_current}")
+                print(f"    EE orientation (RPY deg): {np.rad2deg(p.getEulerFromQuaternion(p.getLinkState(self.robot._robot, self.ee_link_idx)[1]))}")
+                print(f"    Target orientation (RPY deg): {np.rad2deg(target_ee_rpy)}")
             
             if mode == "tracking" and q_path is not None:
                 # Extract reference window for MPC
@@ -551,9 +632,11 @@ class MobileManipulationTask:
             # Solve MPC
             u_arm, q_next, qd_next, _ = self.arm_controller.solve(q_current, qd_current)
             
+
             # ✅ Track acceleration
             self.arm_history['joint_accelerations'].append(u_arm.copy())
             
+
             # Apply control (only arm moves)
             action = np.zeros(self.total_action_dim)
             action[self.arm_indices] = u_arm
@@ -567,6 +650,7 @@ class MobileManipulationTask:
             
             # Check convergence
             ee_current = self.get_ee_pose()
+
             ee_error = np.linalg.norm(ee_current - target_ee_pos)
 
             if ee_error < tolerance:
@@ -602,6 +686,7 @@ class MobileManipulationTask:
         
         return ref_window
     
+
     def _ik_target(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray) -> Optional[np.ndarray]:
         """IK with verification (without corrupting robot state)."""
         try:
@@ -623,6 +708,7 @@ class MobileManipulationTask:
             
             for jid in arm_joints:
                 info = p.getJointInfo(robot_id, jid)
+
                 lower_limits.append(info[8])
                 upper_limits.append(info[9])
                 joint_ranges.append(info[9] - info[8])
@@ -694,6 +780,7 @@ class MobileManipulationTask:
             # Zero control to let base settle
             action = np.zeros(self.total_action_dim)
             ob, _, _, _, _ = self.env.step(action)
+
         
         print("✓ Transition complete")
     
@@ -733,6 +820,10 @@ class MobileManipulationTask:
         
         if not success:
             print("❌ Task failed: base motion unsuccessful")
+            # --- METRICS: PRINT FAILURE REPORT ---
+            if self.metrics:
+                self.metrics.stop_execution()
+                self.metrics.print_excel_report()
             return False
         
         # Smooth transition
@@ -769,7 +860,7 @@ class MobileManipulationTask:
             print(f"New arm target position: {arm_target_pos}")
         
         # Phase 2: Arm motion a bit higher
-        arm_target_pos[2] += 0.25
+        arm_target_pos[2] += 0.3
         success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
         
         if not success:
@@ -777,30 +868,102 @@ class MobileManipulationTask:
             return False
 
         # Phase 2.5: Arm motion a precise down to grasp
-        arm_target_pos[2] -= 0.25
+        arm_target_pos[2] -= 0.2
         success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
 
         # Close gripper after arm motion
         self.close_gripper(self.robot._robot)
         print("Gripper closed.")
 
+        arm_target_pos[2] += 0.3
+        success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path, gripper_force=True)
+
         # Phase 3: Retract arm to safe location
-        success = self.execute_arm_motion(ee_position_before, target_ee_rpy, q_path=arm_path, gripper_force=True)
+        # success = self.execute_arm_motion(ee_position_before, target_ee_rpy, q_path=arm_path, gripper_force=True)
 
         if not success:
             print("❌ Task failed: arm motion unsuccessful")
             return False
-        
-        #Phase 4: Moving base backwards to retreat from table
-        success = self.execute_base_motion([0, -2, 0], path=global_path, gripper_force=True)
-        
-        if not success:
-            print("❌ Task failed: base motion unsuccessful")
-            return False
+
+        # Phase 4: Move to place location and release
+        place_pose_index = self.config.get('bottle_final_pose', 1)
+        if place_pose_index is None:
+            print("⚠ bottle_final_pose not set, skipping place phase")
+        else:
+            place_pose_index = int(place_pose_index)
+            if place_pose_index < 0 or place_pose_index >= len(BOTTLE_POSES):
+                print(f"⚠ Invalid bottle_final_pose {place_pose_index}, skipping place phase")
+                return False
+            place_target = np.array(BOTTLE_POSES[place_pose_index])
+            print(f"\n🎯 Place target (bottle_pose {place_pose_index}): {place_target}")
+
+            place_base_goal = self.compute_base_goal_from_target(place_target, approach_dist)
+            print(f"\n🎯 Computed place base goal: {place_base_goal}")
+
+            # New base motion to place location
+            success = self.execute_base_motion(place_base_goal, path=None, gripper_force=True)
+            if not success:
+                print("❌ Task failed: base motion to place unsuccessful")
+                return False
+
+            # Smooth transition
+            # if smooth_transition:
+            #     self.execute_smooth_transition(delay_steps=20)
+
+            # Save EE position before arm motion
+            place_ee_before = self.get_ee_pose()
+            print(f"EE position before place motion: {place_ee_before}")
+
+            # Compute EE orientation if not provided
+            place_ee_rpy = self.compute_ee_orientation(
+                place_target,
+                grasp_type='top_down',
+                origin_xy=place_ee_before[:2],
+            )
+
+            # Offset arm target so the bottle sits between the fingers
+            place_arm_target = place_target.copy()
+            place_dir = place_arm_target[:2] - place_ee_before[:2]
+            place_norm = np.linalg.norm(place_dir)
+            if place_norm > 1e-6:
+                place_dir = place_dir / place_norm
+                offset = float(self.config.get('arm_goal_offset', 0.1))
+                place_arm_target[:2] -= place_dir * offset
+                print(f"Adjusted place arm target by {offset:.3f}m along approach direction")
+
+            # Arm motion a bit higher
+            place_arm_target[2] += 0.3
+            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
+            if not success:
+                print("❌ Task failed: arm motion to place unsuccessful")
+                return False
+            
+            place_arm_target[2] -= 0.2
+            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
+
+            # Open gripper after arm motion
+            self.open_gripper(self.robot._robot)
+            print("Gripper opened...")
+
+            # Phase 3: Retract arm to safe location
+            place_arm_target[2] += 0.3
+            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=False)
+
+            # Return base to initial position
+            success = self.execute_base_motion(original_base_pos, path=None)
+            # if not success:
+            #     print("❌ Task failed: base motion to place unsuccessful")
+            #     return False
 
         self.phase = "done"
         print("\n" + "="*70)
         print("✓ TASK COMPLETED")
         print("="*70)
+
+        # --- METRICS: FINAL REPORT ---
+        if self.metrics:
+            self.metrics.success = True
+            self.metrics.stop_execution()
+            self.metrics.print_excel_report()
         
         return True
