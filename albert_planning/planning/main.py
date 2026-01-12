@@ -498,7 +498,11 @@ def main():
             plot_roadmap, BaseHistory, ArmHistory, TaskHistory
         )
         
-        # Convert tracked data to history objects
+        obstacles = getattr(env, 'obstacles', [])
+
+        # Convert tracked data to history objects (full)
+        base_hist = None
+        arm_hist = None
         if task.base_history['time']:
             base_hist = BaseHistory(
                 time=np.array(task.base_history['time']),
@@ -508,13 +512,6 @@ def main():
                 global_path=task.base_history['global_path'],
                 mode=task.base_history['mode']
             )
-            
-            # Get obstacles from environment
-            obstacles = getattr(env, 'obstacles', [])
-            
-            plot_base_results(base_hist, obstacles=obstacles, 
-                            save_path='base_results.png')
-        
         if task.arm_history['time']:
             arm_hist = ArmHistory(
                 time=np.array(task.arm_history['time']),
@@ -528,14 +525,51 @@ def main():
                 global_path=task.arm_history['global_path'],
                 mode=task.arm_history['mode']
             )
-            
-            # Joint names
-            joint_names = [f"J{i+1}" for i in range(7)]
-            
-            plot_arm_results(arm_hist, robot, task.arm_pb_idxs,
-                           joint_names=joint_names,
-                           obstacles=obstacles,
-                           save_path='arm_results.png')
+
+        # Per-segment plots
+        for idx, segment in enumerate(task.base_histories):
+            if not segment['time']:
+                continue
+            base_seg_hist = BaseHistory(
+                time=np.array(segment['time']),
+                positions=np.array(segment['positions']),
+                controls=np.array(segment['controls']),
+                goal=segment['goal'],
+                global_path=segment['global_path'],
+                mode=segment['mode']
+            )
+            label = segment.get('label', f"base_{idx + 1}").replace(" ", "_")
+            plot_base_results(
+                base_seg_hist,
+                obstacles=obstacles,
+                save_path=f"base_results_{idx + 1}_{label}.png"
+            )
+
+        joint_names = [f"J{i+1}" for i in range(7)]
+        for idx, segment in enumerate(task.arm_histories):
+            if not segment['time']:
+                continue
+            arm_seg_hist = ArmHistory(
+                time=np.array(segment['time']),
+                joint_positions=np.array(segment['joint_positions']),
+                joint_velocities=np.array(segment['joint_velocities']),
+                joint_accelerations=np.array(segment['joint_accelerations']),
+                ee_positions=np.array(segment['ee_positions']),
+                ee_target=segment['ee_target'],
+                ee_start=segment['ee_start'],
+                q_target=segment['q_target'],
+                global_path=segment['global_path'],
+                mode=segment['mode']
+            )
+            label = segment.get('label', f"arm_{idx + 1}").replace(" ", "_")
+            plot_arm_results(
+                arm_seg_hist,
+                robot,
+                task.arm_pb_idxs,
+                joint_names=joint_names,
+                obstacles=obstacles,
+                save_path=f"arm_results_{idx + 1}_{label}.png"
+            )
         
         # Full task plot
         if task.base_history['time'] or task.arm_history['time']:
