@@ -150,6 +150,7 @@ class MobileManipulationTask:
         
         self.base_histories = []
         self.arm_histories = []
+        self.arm_exec_metrics = []
 
         self.t_start = 0.0  # Track elapsed time
     
@@ -627,10 +628,16 @@ class MobileManipulationTask:
         self.arm_history['ee_start'] = ee_start.copy()
         
         self.t_start = 0.0
-        
+
+        planner_type = None
+        plan_time = None
+        planner_path_len = None
+
         # Build roadmap and find path NOW (after base has moved)
         if q_path is None and self.arm_planner is not None:
             print("\n🗺️  Planning arm path...")
+            planner_type = type(self.arm_planner).__name__
+            plan_start = time.time()
             
             # Get current arm configuration (AFTER base moved!)
             q_current, _ = self.get_arm_state()
@@ -643,7 +650,10 @@ class MobileManipulationTask:
             
             # Find path from current to target
             q_path = self.arm_planner.find_path(q_current, q_target)
-    
+            plan_time = time.time() - plan_start
+            if plan_time > 0.0:
+                print(f"  Arm planner time: {plan_time:.3f}s")
+            
             
             # Reset robot back to current config after planning
             for i, jid in enumerate(self.arm_pb_idxs):
@@ -651,6 +661,11 @@ class MobileManipulationTask:
             
             if q_path is None:
                 print("⚠️  Arm path not found, falling back to direct MPC")
+                planner_type = None
+                plan_time = None
+                planner_path_len = None
+        elif q_path is not None and len(q_path) > 1:
+            planner_path_len = float(np.sum(np.linalg.norm(np.diff(q_path, axis=0), axis=1)))
         
         # Process path if available
         if q_path is not None:
@@ -683,6 +698,13 @@ class MobileManipulationTask:
         else:
             print(f"Direct MPC planning to IK target\n")
             mode = "planning"
+
+        if planner_path_len is None and q_path is not None and len(q_path) > 1:
+            planner_path_len = float(np.sum(np.linalg.norm(np.diff(q_path, axis=0), axis=1)))
+
+        segment_time = []
+        segment_ee = []
+        segment_acc = []
         
         for t in tqdm(range(max_steps), desc="Arm motion"):
             q_current, qd_current = self.get_arm_state()
@@ -693,6 +715,8 @@ class MobileManipulationTask:
             self.arm_history['joint_positions'].append(q_current.copy())
             self.arm_history['joint_velocities'].append(qd_current.copy())
             self.arm_history['ee_positions'].append(ee_current.copy())
+            segment_time.append(self.t_start)
+            segment_ee.append(ee_current.copy())
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
@@ -721,6 +745,7 @@ class MobileManipulationTask:
 
             # ✅ Track acceleration
             self.arm_history['joint_accelerations'].append(u_arm.copy())
+            segment_acc.append(u_arm.copy())
             
 
             # Apply control (only arm moves)
@@ -743,28 +768,51 @@ class MobileManipulationTask:
                 print(f"✓ Arm target reached at step {t}")
                 print(f"  Final EE position: {ee_current}")
                 print(f"  Error: {ee_error*1000:.2f}mm")
-                # ============================================================
-                # NUOVO: Ripristina velocità ostacoli
-                # ============================================================
                 if saved_velocities:
                     for obs, vel in zip(self.env.dynamic_obstacles, saved_velocities):
                         obs.velocity = vel
-                    print("▶️  Dynamic obstacles resumed")
-                # ============================================================
+                    print("▶  Dynamic obstacles resumed")
+                self.arm_exec_metrics.append(
+                    {
+                        "duration": (segment_time[-1] - segment_time[0]) if len(segment_time) > 1 else 0.0,
+                        "ee_path_length": float(np.sum(np.linalg.norm(np.diff(np.array(segment_ee), axis=0), axis=1)))
+                        if len(segment_ee) > 1 else 0.0,
+                        "final_ee_error": float(np.linalg.norm(segment_ee[-1] - target_ee_pos))
+                        if segment_ee else 0.0,
+                        "max_acc": float(np.max(np.linalg.norm(np.array(segment_acc), axis=1)))
+                        if segment_acc else 0.0,
+                        "planner_type": planner_type,
+                        "planner_time": plan_time,
+                        "planner_path_length": planner_path_len,
+                        "mode": mode,
+                    }
+                )
                 return True
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE error = {ee_error*1000:.2f}mm")
         
         print(f"⚠ Arm motion timeout (error = {ee_error*1000:.2f}mm)")
-        # ============================================================
-        # NUOVO: Ripristina velocità ostacoli anche in caso di timeout
-        # ============================================================
         if saved_velocities:
             for obs, vel in zip(self.env.dynamic_obstacles, saved_velocities):
                 obs.velocity = vel
-            print("▶️  Dynamic obstacles resumed")
-        # ============================================================
+            print("▶  Dynamic obstacles resumed")
+
+        if segment_ee:
+            self.arm_exec_metrics.append(
+                {
+                    "duration": (segment_time[-1] - segment_time[0]) if len(segment_time) > 1 else 0.0,
+                    "ee_path_length": float(np.sum(np.linalg.norm(np.diff(np.array(segment_ee), axis=0), axis=1)))
+                    if len(segment_ee) > 1 else 0.0,
+                    "final_ee_error": float(np.linalg.norm(segment_ee[-1] - target_ee_pos)),
+                    "max_acc": float(np.max(np.linalg.norm(np.array(segment_acc), axis=1)))
+                    if segment_acc else 0.0,
+                    "planner_type": planner_type,
+                    "planner_time": plan_time,
+                    "planner_path_length": planner_path_len,
+                    "mode": mode,
+                }
+            )
         return False
     
     def _get_arm_reference_window(self, q_path: np.ndarray, current_idx: int) -> np.ndarray:
@@ -969,9 +1017,14 @@ class MobileManipulationTask:
             print("❌ Task failed: arm motion unsuccessful")
             return False
 
+
         # Phase 2.5: Arm motion a precise down to grasp
         arm_target_pos[2] -= 0.2
         success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
+
+        if not success:
+            print("❌ Task failed: arm motion unsuccessful")
+            return False
 
         # Close gripper after arm motion
         self.close_gripper(self.robot._robot)
@@ -980,91 +1033,11 @@ class MobileManipulationTask:
         arm_target_pos[2] += 0.3
         success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path, gripper_force=True)
 
-        # --------------- Phase 3: Retract arm to safe location ---------------
-        # success = self.execute_arm_motion(ee_position_before, target_ee_rpy, q_path=arm_path, gripper_force=True)
-
         if not success:
             print("❌ Task failed: arm motion unsuccessful")
             return False
 
         # --------------- Phase 4: Move to place location and release ---------------
-        """
-        if len(BOTTLE_POSES) < 2:
-            print("⚠ No bottle_pose 1 available, skipping place phase")
-        else:
-            place_target = np.array(BOTTLE_POSES[1])
-            print(f"\n🎯 Place target (bottle_pose 1): {place_target}")
-
-            place_base_goal = self.compute_base_goal_from_target(place_target, approach_dist)
-            print(f"\n🎯 Computed place base goal: {place_base_goal}")
-            
-            # Generate path using the existing base planner
-            # =========================================================
-            place_path = None
-            
-            # Check if we are in a mode that has a global planner (e.g. tracker_prm)
-            if self.base_planner is not None:
-                print("Computing path to placement location using Global Planner...")
-                current_base = self.get_base_position()
-                
-                # Plan path from current [x,y] to goal [x,y]
-                place_path = self.base_planner.find_path(current_base[:2], place_base_goal[:2])
-                
-                if place_path is not None:
-                    print(f"✓ Path found with {len(place_path)} waypoints. Drawing path...")
-                    # --- VISUALIZATION LOOP ---
-                    # We raise Z to 0.05 so the line is visible above the floor
-                    for i in range(len(place_path) - 1):
-                        p.addUserDebugLine([place_path[i][0], place_path[i][1], 0.05], 
-                                          [place_path[i+1][0], place_path[i+1][1], 0.05], 
-                                          lineColorRGB=[1, 0, 0], lineWidth=3.0, lifeTime=0)
-                    
-                else:
-                    print("⚠ Global planner failed to find path, falling back to Direct MPC.")
-
-            # Move Base
-            success = self.execute_base_motion(place_base_goal, path=place_path, gripper_force=True)
-            if not success:
-                print("❌ Task failed: base motion to place unsuccessful")
-                return False
-            
-
-            # Save EE position before arm motion
-            place_ee_before = self.get_ee_pose()
-            print(f"EE position before place motion: {place_ee_before}")
-
-            # Compute EE orientation if not provided
-            place_ee_rpy = self.compute_ee_orientation(
-                place_target,
-                grasp_type='top_down',
-                origin_xy=place_ee_before[:2],
-            )
-
-            # Offset arm target so the bottle sits between the fingers
-            place_arm_target = place_target.copy()
-            place_dir = place_arm_target[:2] - place_ee_before[:2]
-            place_norm = np.linalg.norm(place_dir)
-            if place_norm > 1e-6:
-                place_dir = place_dir / place_norm
-                offset = float(self.config.get('arm_goal_offset', 0.1))
-                place_arm_target[:2] -= place_dir * offset
-                print(f"Adjusted place arm target by {offset:.3f}m along approach direction")
-
-            # Arm motion a bit higher
-            place_arm_target[2] += 0.3
-            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
-            if not success:
-                print("❌ Task failed: arm motion to place unsuccessful")
-                return False
-            
-            place_arm_target[2] -= 0.2
-            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
-
-            # Open gripper after arm motion
-            self.open_gripper(self.robot._robot)
-            print("Gripper opened.")
-            
-        """
         place_pose_index = self.config.get('bottle_final_pose', 1)
         if place_pose_index is None:
             print("⚠ bottle_final_pose not set, skipping place phase")

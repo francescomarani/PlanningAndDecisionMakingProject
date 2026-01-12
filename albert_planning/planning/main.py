@@ -588,8 +588,59 @@ def main():
                         start=(args.initial_x, args.initial_y),
                         goal=(task.base_history['goal'][0], task.base_history['goal'][1]),
                         obstacles=obstacles,
-                        save_path='PLOTS/base_roadmap.png')
-        
+                        save_path='base_roadmap.png')
+
+        arm_exec_metrics = getattr(task, "arm_exec_metrics", [])
+        if arm_exec_metrics:
+            durations = [m.get("duration", 0.0) for m in arm_exec_metrics]
+            ee_lengths = [m.get("ee_path_length", 0.0) for m in arm_exec_metrics]
+            final_errors = [m.get("final_ee_error", 0.0) for m in arm_exec_metrics]
+            max_accels = [m.get("max_acc", 0.0) for m in arm_exec_metrics]
+
+            duration = float(np.sum(durations)) if durations else 0.0
+            total_dist = float(np.sum(ee_lengths)) if ee_lengths else 0.0
+            final_err = float(np.mean(final_errors)) if final_errors else 0.0
+            max_acc = float(np.max(max_accels)) if max_accels else 0.0
+
+            planner_metrics = [
+                m for m in arm_exec_metrics
+                if m.get("planner_type")
+                and any(k in m["planner_type"].lower() for k in ("prm", "rrt"))
+            ]
+
+            print("\n" + "="*40)
+            print("🦾 ARM METRICS")
+            print("="*40)
+            print(f"Duration (s):         {duration:.4f}")
+            print(f"EE Path Length (m):   {total_dist:.4f}")
+            print(f"Final EE Error (m):   {final_err:.4f}")
+            print(f"Max Accel (rad/s²):   {max_acc:.4f}")
+            if planner_metrics:
+                planner_time = float(np.sum([m.get("planner_time") or 0.0 for m in planner_metrics]))
+                planner_len = float(np.sum([m.get("planner_path_length") or 0.0 for m in planner_metrics]))
+                print(f"Planner Time (s):     {planner_time:.4f}")
+            print("="*40 + "\n")
+        elif task.arm_history['time']:
+            ee_positions = np.array(task.arm_history['ee_positions'])
+            total_dist = 0.0
+            if ee_positions.shape[0] > 1:
+                total_dist = float(np.sum(np.linalg.norm(np.diff(ee_positions, axis=0), axis=1)))
+            ee_target = task.arm_history['ee_target']
+            final_err = float(np.linalg.norm(ee_positions[-1] - ee_target)) if ee_target is not None else 0.0
+            acc = np.array(task.arm_history['joint_accelerations'])
+            max_acc = float(np.max(np.linalg.norm(acc, axis=1))) if acc.size else 0.0
+            t_arr = np.array(task.arm_history['time'])
+            duration = float(t_arr[-1] - t_arr[0]) if t_arr.size > 1 else 0.0
+
+            print("\n" + "="*40)
+            print("🦾 ARM METRICS")
+            print("="*40)
+            print(f"Duration (s):         {duration:.4f}")
+            print(f"EE Path Length (m):   {total_dist:.4f}")
+            print(f"Final EE Error (m):   {final_err:.4f}")
+            print(f"Max Accel (rad/s²):   {max_acc:.4f}")
+            print("="*40 + "\n")
+
         print("✓ All plots generated")
     
     # Cleanup
