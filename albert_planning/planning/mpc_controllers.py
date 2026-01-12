@@ -15,8 +15,8 @@ class BaseMPC:
 
     def __init__(self, dynamics, N, x_target=None, wx=50.0, wu=20.0, 
                  max_iter=30, warm_start=True, obstacles=None,
-                 obs_radius=0.2, robot_radius=0.05,
-                 safety_margin=0.0, use_soft_constraints=True, env=None, dynamic_obs_weight=50.0):
+                 obs_radius=0.5, robot_radius=0.3,
+                 safety_margin=0.2, use_soft_constraints=True, env=None, dynamic_obs_weight=50.0):
 
         self.dynamics = dynamics
         self.N = N
@@ -32,13 +32,13 @@ class BaseMPC:
        
         # Obstacle avoidance
         self.env = env
-        self.obstacles = obstacles if obstacles is not None else []
+        # self.obstacles = obstacles if obstacles is not None else []
         self.obs_radius = obs_radius
         self.safety_margin = safety_margin
 
         self.use_soft_constraints = use_soft_constraints
         self.robot_radius = robot_radius
-        self.soft_constraint_weight = 30.0  # Weight for soft constraint penalty
+        self.soft_constraint_weight = 6000.0  # Weight for soft constraint penalty
         self.constraint_every_n_steps = 3  # Apply obstacle constraints every N steps
         # Dynamic obstacle avoidance (velocity obstacles)
         self.dynamic_obs_weight = dynamic_obs_weight
@@ -105,10 +105,10 @@ class BaseMPC:
             opti.subject_to(opti.bounded(self.dynamics.x_min[1], X[k][1], self.dynamics.x_max[1]))
 
             # Static obstacle avoidance
-            for obs in self.obstacles:
-                obs_x, obs_y = obs[:2]
-                dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
-                cost += 20.0 / (dist_sq + 0.1) 
+            # for obs in self.obstacles:
+            #     obs_x, obs_y = obs[:2]
+            #     dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
+            #     cost += 20.0 / (dist_sq + 0.1) 
 
             # === VELOCITY OBSTACLES ===
             # Predict obstacle position at timestep k and add barrier cost
@@ -131,12 +131,12 @@ class BaseMPC:
         terminal_error = X[-1][:2] - p_x_ref[-1][:2]
         cost += 10.0 * terminal_error.T @ terminal_error
 
-                # =====================================================================
+        # =====================================================================
         # COLLISION AVOIDANCE - Use obstacles from environment
         # =====================================================================
         
-        # self.obstacles = self.env.get_obstacles() if self.env is not None else []
-        if len(self.obstacles) > 0 and False:
+        self.obstacles = self.env.get_obstacles() if self.env is not None else []
+        if len(self.obstacles) > 0:
             total_clearance = self.robot_radius + self.safety_margin
             
             for k in range(N + 1):

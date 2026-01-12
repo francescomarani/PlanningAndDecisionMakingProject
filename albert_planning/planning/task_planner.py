@@ -145,7 +145,7 @@ class MobileManipulationTask:
         state = p.getLinkState(self.robot._robot, self.ee_link_idx)
         return np.array(state[0])
 
-    def open_gripper(self, robot_id, target_pos=0.04, force=30.0):
+    def open_gripper(self, robot_id, target_pos=0.06, force=50.0):
         """Open gripper fully."""
         if not self.gripper_indices:
             return
@@ -164,7 +164,16 @@ class MobileManipulationTask:
                 targetPosition=target_pos,
                 force=force,
             )
-        for _ in range(50):
+        q_hold, _ = self.get_arm_state()
+        for jid, q in zip(self.arm_pb_idxs, q_hold):
+            p.setJointMotorControl2(
+                robot_id,
+                jid,
+                controlMode=p.POSITION_CONTROL,
+                targetPosition=q,
+                force=80.0,
+            )
+        for _ in range(60):
             p.stepSimulation()
             time.sleep(1./240.)
 
@@ -271,7 +280,7 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                            tolerance: float = 0.05, path: Optional[List] = None, gripper_force: bool = False) -> bool:
+                            tolerance: float = 0.2, path: Optional[List] = None, gripper_force: bool = False) -> bool:
 
         """
         Execute base motion to goal.
@@ -392,8 +401,8 @@ class MobileManipulationTask:
             action = np.zeros(self.total_action_dim)
             action[0] = u_base[0]
             action[1] = u_base[1]
-            action[9] = -3.5 if gripper_force else 0.0  # Gripper force
-            action[10] = -3.5 if gripper_force else 0.0  # Gripper force
+            action[9] = -2.5 if gripper_force else 0.0  # Gripper force
+            action[10] = -2.5 if gripper_force else 0.0  # Gripper force
             
 
             # ✅ Track control
@@ -461,7 +470,7 @@ class MobileManipulationTask:
         return ref_window
     
     def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
-                          tolerance: float = 0.015, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
+                          tolerance: float = 0.02, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
         """
         Execute arm motion to reach target end-effector position.
         
@@ -576,6 +585,8 @@ class MobileManipulationTask:
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
+                print(f"    EE orientation (RPY deg): {np.rad2deg(p.getEulerFromQuaternion(p.getLinkState(self.robot._robot, self.ee_link_idx)[1]))}")
+                print(f"    Target orientation (RPY deg): {np.rad2deg(target_ee_rpy)}")
 
             
             if mode == "tracking" and q_path is not None:
@@ -606,8 +617,8 @@ class MobileManipulationTask:
             # Apply control (only arm moves)
             action = np.zeros(self.total_action_dim)
             action[self.arm_indices] = u_arm
-            action[9] = -3.5 if gripper_force else 0.0  # Gripper force
-            action[10] = -3.5 if gripper_force else 0.0  # Gripper force
+            action[9] = -2.5 if gripper_force else 0.0  # Gripper force
+            action[10] = -2.5 if gripper_force else 0.0  # Gripper force
             
             ob, _, _, _, _ = self.env.step(action)
             
@@ -909,17 +920,17 @@ class MobileManipulationTask:
 
             # Open gripper after arm motion
             self.open_gripper(self.robot._robot)
-            print("Gripper opened.")
+            print("Gripper opened...")
 
             # Phase 3: Retract arm to safe location
             place_arm_target[2] += 0.3
-            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
+            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=False)
 
             # Return base to initial position
             success = self.execute_base_motion(original_base_pos, path=None)
-            if not success:
-                print("❌ Task failed: base motion to place unsuccessful")
-                return False
+            # if not success:
+            #     print("❌ Task failed: base motion to place unsuccessful")
+            #     return False
 
         self.phase = "done"
         print("\n" + "="*70)
