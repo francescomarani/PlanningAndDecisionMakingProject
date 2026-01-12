@@ -148,6 +148,9 @@ class MobileManipulationTask:
             'mode': None
         }
         
+        self.base_histories = []
+        self.arm_histories = []
+
         self.t_start = 0.0  # Track elapsed time
     
     def _get_arm_indices(self):
@@ -325,7 +328,7 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                            tolerance: float = 0.1, path: Optional[List] = None, gripper_force: bool = False) -> bool:
+                            tolerance: float = 0.1, path: Optional[List] = None, gripper_force: bool = False, **kwargs) -> bool:
 
         """
         Execute base motion to goal.
@@ -553,7 +556,7 @@ class MobileManipulationTask:
         return ref_window
     
     def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
-                          tolerance: float = 0.015, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
+                          tolerance: float = 0.015, q_path: Optional[np.ndarray] = None, gripper_force: bool = False, **kwargs) -> bool:
         """
         Execute arm motion to reach target end-effector position.
         
@@ -944,6 +947,7 @@ class MobileManipulationTask:
             return False
 
         # --------------- Phase 4: Move to place location and release ---------------
+        """
         if len(BOTTLE_POSES) < 2:
             print("⚠ No bottle_pose 1 available, skipping place phase")
         else:
@@ -1018,13 +1022,111 @@ class MobileManipulationTask:
             # Open gripper after arm motion
             self.open_gripper(self.robot._robot)
             print("Gripper opened.")
+            
+        """
+        place_pose_index = self.config.get('bottle_final_pose', 1)
+        if place_pose_index is None:
+            print("⚠ bottle_final_pose not set, skipping place phase")
+        elif len(BOTTLE_POSES) <= place_pose_index:
+             print(f"⚠ Invalid bottle_final_pose {place_pose_index}")
+        else:
+            place_pose_index = int(place_pose_index)
+            place_target = np.array(BOTTLE_POSES[place_pose_index])
+            print(f"\n🎯 Place target (bottle_pose {place_pose_index}): {place_target}")
+
+            place_base_goal = self.compute_base_goal_from_target(place_target, approach_dist)
+            print(f"\n🎯 Computed place base goal: {place_base_goal}")
+            
+            # =========================================================
+            # DYNAMIC PLANNING LOGIC
+            # =========================================================
+            place_path = None
+            
+            # Check if a Global Planner is available (Tracker Mode)
+            if self.base_planner is not None:
+                print(f"\n🗺️  Using Global Planner ({self.base_planner.__class__.__name__})...")
+                current_base = self.get_base_position()
+                
+                # PRM: Uses existing roadmap.
+                # RRT/RRT*: Generates a new tree from scratch.
+                place_path = self.base_planner.find_path(current_base[:2], place_base_goal[:2])
+                
+                if place_path is not None:
+                    print(f"✓ Path found with {len(place_path)} waypoints.")
+                    # Draw path in GREEN
+                    for i in range(len(place_path) - 1):
+                        p.addUserDebugLine([place_path[i][0], place_path[i][1], 0.05], 
+                                          [place_path[i+1][0], place_path[i+1][1], 0.05], 
+                                          lineColorRGB=[0, 1, 0], lineWidth=3.0, lifeTime=0)
+                else:
+                    print("⚠ Global planner failed to find path. Falling back to Direct MPC.")
+            
+            else:
+                # Direct MPC Mode
+                print("\n⚡ Using Direct MPC (No Global Planner configured)...")
+                place_path = None
+
+            # Execute Base Motion
+            self.execute_base_motion(
+                place_base_goal, 
+                path=place_path,
+                gripper_force=True, 
+                segment_label="base_2_place"
+            )
+            print("⚠ Proceeding to placement (ignoring potential base timeout)...")
+            
+
+            # --- ARM PLACE LOGIC ---
+            place_ee_before = self.get_ee_pose()
+            
+            # Compute EE orientation
+            place_ee_rpy = self.compute_ee_orientation(
+                place_target,
+                grasp_type='top_down',
+                origin_xy=place_ee_before[:2],
+            )
+
+            # Offset arm target
+            place_arm_target = place_target.copy()
+            place_dir = place_arm_target[:2] - place_ee_before[:2]
+            place_norm = np.linalg.norm(place_dir)
+            if place_norm > 1e-6:
+                place_dir = place_dir / place_norm
+                offset = float(self.config.get('arm_goal_offset', 0.1))
+                place_arm_target[:2] -= place_dir * offset
+
+            # 1. Move High (Pre-place)
+            place_arm_target[2] += 0.3
+            success = self.execute_arm_motion(
+                place_arm_target,
+                place_ee_rpy,
+                q_path=None,
+                gripper_force=True,
+                segment_label="arm_2_place",
+            )
+            
+            # 2. Move Down (Place)
+            place_arm_target[2] -= 0.2
+            success = self.execute_arm_motion(
+                place_arm_target,
+                place_ee_rpy,
+                q_path=None,
+                gripper_force=True,
+                segment_label="arm_2_place",
+                merge_with_previous=True,
+            )
+
+            # 3. Open Gripper
+            self.open_gripper(self.robot._robot)
+            print("Gripper opened.")
 
             # --------------- Phase 5: Move Arm-Up and Stop immediatelly when bottle placed ------------
             print("✓ Object dropped. Stopping execution.")
             print("↑ Lifting arm after placement...")
+            time.sleep(1.0)
             place_arm_target[2] += 0.2  # Lift back up by 20cm
             self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=False)
-            
+    
 
         self.phase = "done"
         print("\n" + "="*70)

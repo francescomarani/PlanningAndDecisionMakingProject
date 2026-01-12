@@ -37,6 +37,7 @@ class BasePlanner:
                     continue
                 
                 body_name = p.getBodyInfo(body_id)[1].decode('utf-8')
+                print(f"DEBUG: Collision detected with {body_name} at {pos}")
                 if "floor" not in body_name.lower() and "plane" not in body_name.lower():
                     return False  # Found a valid obstacle
         return True  # Box is empty

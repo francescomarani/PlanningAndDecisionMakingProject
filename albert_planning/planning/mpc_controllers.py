@@ -16,8 +16,8 @@ class BaseMPC:
 
     def __init__(self, dynamics, N, x_target=None, wx=50.0, wu=20.0, 
                  max_iter=30, warm_start=True, obstacles=None,
-                 obs_radius=0.5, robot_radius=0.3,
-                 safety_margin=0.2, use_soft_constraints=True, env=None, dynamic_obs_weight=50.0):
+                 obs_radius=0.7, robot_radius=0.3,
+                 safety_margin=0.05, use_soft_constraints=True, env=None, dynamic_obs_weight=50.0):
 
         self.dynamics = dynamics
         self.N = N
@@ -40,7 +40,7 @@ class BaseMPC:
         self.use_soft_constraints = use_soft_constraints
         self.robot_radius = robot_radius
 
-        self.soft_constraint_weight = 6000.0  # Weight for soft constraint penalty
+        self.soft_constraint_weight = 8000.0  # Weight for soft constraint penalty
         self.constraint_every_n_steps = 3  # Apply obstacle constraints every N steps
         # Dynamic obstacle avoidance (velocity obstacles)
         self.dynamic_obs_weight = dynamic_obs_weight
