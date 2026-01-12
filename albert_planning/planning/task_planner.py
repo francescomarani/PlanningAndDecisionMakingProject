@@ -146,6 +146,8 @@ class MobileManipulationTask:
             'global_path': None,
             'mode': None
         }
+        self.base_histories = []
+        self.arm_histories = []
         
         self.t_start = 0.0  # Track elapsed time
     
@@ -334,7 +336,8 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                            tolerance: float = 0.2, path: Optional[List] = None, gripper_force: bool = False) -> bool:
+                            tolerance: float = 0.2, path: Optional[List] = None,
+                            gripper_force: bool = False, segment_label: Optional[str] = None) -> bool:
 
         """
         Execute base motion to goal.
@@ -356,6 +359,15 @@ class MobileManipulationTask:
         self.base_history['goal'] = goal_pos
         self.base_history['mode'] = "tracker" if path is not None else "planner"
         self.base_history['global_path'] = path
+        base_segment = {
+            'label': segment_label or f"base_{len(self.base_histories) + 1}",
+            'time': [],
+            'positions': [],
+            'controls': [],
+            'goal': goal_pos,
+            'global_path': path,
+            'mode': "tracker" if path is not None else "planner",
+        }
         self.t_start = 0.0
         self.robot._mode = ControlMode.velocity
 
@@ -422,6 +434,8 @@ class MobileManipulationTask:
             # ✅ Track state BEFORE control
             self.base_history['time'].append(self.t_start)
             self.base_history['positions'].append(x_current.copy())
+            base_segment['time'].append(self.t_start)
+            base_segment['positions'].append(x_current.copy())
             
             if mode == "tracking" and path is not None:
                 # Fixed lookahead, NO waypoint switching!
@@ -455,6 +469,7 @@ class MobileManipulationTask:
 
             # ✅ Track control
             self.base_history['controls'].append(u_base.copy())
+            base_segment['controls'].append(u_base.copy())
             ob, _, _, _, _ = self.env.step(action)
             
             # ✅ Update time
@@ -474,16 +489,20 @@ class MobileManipulationTask:
                 print(f"✓ Base goal reached at step {t}")
                 print(f"  Final position: ({x_current[0]:.3f}, {x_current[1]:.3f})")
                 print(f"  Distance to goal: {distance:.3f}m")
+                self.base_histories.append(base_segment)
                 return True
             
             if t % 50 == 0:
                 print(f"  Step {t}: distance = {distance:.3f}m")
         
         print(f"⚠ Base motion timeout (distance = {distance:.3f}m)")
+        self.base_histories.append(base_segment)
         return False
     
     def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
-                          tolerance: float = 0.02, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
+                          tolerance: float = 0.02, q_path: Optional[np.ndarray] = None,
+                          gripper_force: bool = False, segment_label: Optional[str] = None,
+                          merge_with_previous: bool = False) -> bool:
         """
         Execute arm motion to reach target end-effector position.
         
@@ -585,6 +604,20 @@ class MobileManipulationTask:
         else:
             print(f"Direct MPC planning to IK target\n")
             mode = "planning"
+
+        arm_segment = {
+            'label': segment_label or f"arm_{len(self.arm_histories) + 1}",
+            'time': [],
+            'joint_positions': [],
+            'joint_velocities': [],
+            'joint_accelerations': [],
+            'ee_positions': [],
+            'ee_target': target_ee_pos,
+            'ee_start': ee_start,
+            'q_target': q_target,
+            'global_path': q_path if mode == "tracking" else None,
+            'mode': mode,
+        }
         
         for t in tqdm(range(max_steps), desc="Arm motion"):
             q_current, qd_current = self.get_arm_state()
@@ -595,6 +628,10 @@ class MobileManipulationTask:
             self.arm_history['joint_positions'].append(q_current.copy())
             self.arm_history['joint_velocities'].append(qd_current.copy())
             self.arm_history['ee_positions'].append(ee_current.copy())
+            arm_segment['time'].append(self.t_start)
+            arm_segment['joint_positions'].append(q_current.copy())
+            arm_segment['joint_velocities'].append(qd_current.copy())
+            arm_segment['ee_positions'].append(ee_current.copy())
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
@@ -624,6 +661,7 @@ class MobileManipulationTask:
 
             # ✅ Track acceleration
             self.arm_history['joint_accelerations'].append(u_arm.copy())
+            arm_segment['joint_accelerations'].append(u_arm.copy())
             
 
             # Apply control (only arm moves)
@@ -646,12 +684,14 @@ class MobileManipulationTask:
                 print(f"✓ Arm target reached at step {t}")
                 print(f"  Final EE position: {ee_current}")
                 print(f"  Error: {ee_error*1000:.2f}mm")
+                self._store_arm_segment(arm_segment, merge_with_previous)
                 return True
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE error = {ee_error*1000:.2f}mm")
         
         print(f"⚠ Arm motion timeout (error = {ee_error*1000:.2f}mm)")
+        self._store_arm_segment(arm_segment, merge_with_previous)
         return False
     
     def _get_arm_reference_window(self, q_path: np.ndarray, current_idx: int) -> np.ndarray:
@@ -674,6 +714,27 @@ class MobileManipulationTask:
             ref_window[:, k] = q_path[path_idx]
         
         return ref_window
+
+    def _store_arm_segment(self, segment: dict, merge_with_previous: bool) -> None:
+        if not segment.get('time'):
+            return
+        label = segment.get('label')
+        if merge_with_previous and label and self.arm_histories and self.arm_histories[-1].get('label') == label:
+            prev = self.arm_histories[-1]
+            time_offset = prev['time'][-1] + self.dt if prev['time'] else 0.0
+            prev['time'].extend([t + time_offset for t in segment['time']])
+            prev['joint_positions'].extend(segment['joint_positions'])
+            prev['joint_velocities'].extend(segment['joint_velocities'])
+            prev['joint_accelerations'].extend(segment['joint_accelerations'])
+            prev['ee_positions'].extend(segment['ee_positions'])
+            if prev.get('ee_start') is None:
+                prev['ee_start'] = segment.get('ee_start')
+            prev['ee_target'] = segment.get('ee_target')
+            prev['q_target'] = segment.get('q_target')
+            prev['global_path'] = segment.get('global_path')
+            prev['mode'] = segment.get('mode')
+        else:
+            self.arm_histories.append(segment)
     
 
     def _ik_target(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray) -> Optional[np.ndarray]:
@@ -805,7 +866,11 @@ class MobileManipulationTask:
         # Phase 1: Base motion
         base_goal = self.compute_base_goal_from_target(target_pos, approach_dist)
         print(f"\n🎯 Computed base goal: {base_goal}")
-        success = self.execute_base_motion(base_goal, path=global_path)
+        success = self.execute_base_motion(
+            base_goal,
+            path=global_path,
+            segment_label="base_1"
+        )
         
         if not success:
             print("❌ Task failed: base motion unsuccessful")
@@ -850,7 +915,12 @@ class MobileManipulationTask:
         
         # Phase 2: Arm motion a bit higher
         arm_target_pos[2] += 0.3
-        success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
+        success = self.execute_arm_motion(
+            arm_target_pos,
+            target_ee_rpy,
+            q_path=arm_path,
+            segment_label="arm_1_grasp",
+        )
         
         if not success:
             print("❌ Task failed: arm motion unsuccessful")
@@ -858,14 +928,27 @@ class MobileManipulationTask:
 
         # Phase 2.5: Arm motion a precise down to grasp
         arm_target_pos[2] -= 0.2
-        success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path)
+        success = self.execute_arm_motion(
+            arm_target_pos,
+            target_ee_rpy,
+            q_path=arm_path,
+            segment_label="arm_1_grasp",
+            merge_with_previous=True,
+        )
 
         # Close gripper after arm motion
         self.close_gripper(self.robot._robot)
         print("Gripper closed.")
 
         arm_target_pos[2] += 0.3
-        success = self.execute_arm_motion(arm_target_pos, target_ee_rpy, q_path=arm_path, gripper_force=True)
+        success = self.execute_arm_motion(
+            arm_target_pos,
+            target_ee_rpy,
+            q_path=arm_path,
+            gripper_force=True,
+            segment_label="arm_1_grasp",
+            merge_with_previous=True,
+        )
 
         # Phase 3: Retract arm to safe location
         # success = self.execute_arm_motion(ee_position_before, target_ee_rpy, q_path=arm_path, gripper_force=True)
@@ -890,7 +973,12 @@ class MobileManipulationTask:
             print(f"\n🎯 Computed place base goal: {place_base_goal}")
 
             # New base motion to place location
-            success = self.execute_base_motion(place_base_goal, path=None, gripper_force=True)
+            success = self.execute_base_motion(
+                place_base_goal,
+                path=None,
+                gripper_force=True,
+                segment_label="base_2_place",
+            )
             if not success:
                 print("❌ Task failed: base motion to place unsuccessful")
                 return False
@@ -922,13 +1010,26 @@ class MobileManipulationTask:
 
             # Arm motion a bit higher
             place_arm_target[2] += 0.3
-            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
+            success = self.execute_arm_motion(
+                place_arm_target,
+                place_ee_rpy,
+                q_path=None,
+                gripper_force=True,
+                segment_label="arm_2_place",
+            )
             if not success:
                 print("❌ Task failed: arm motion to place unsuccessful")
                 return False
             
             place_arm_target[2] -= 0.2
-            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=True)
+            success = self.execute_arm_motion(
+                place_arm_target,
+                place_ee_rpy,
+                q_path=None,
+                gripper_force=True,
+                segment_label="arm_2_place",
+                merge_with_previous=True,
+            )
 
             # Open gripper after arm motion
             self.open_gripper(self.robot._robot)
@@ -936,10 +1037,21 @@ class MobileManipulationTask:
 
             # Phase 3: Retract arm to safe location
             place_arm_target[2] += 0.3
-            success = self.execute_arm_motion(place_arm_target, place_ee_rpy, q_path=None, gripper_force=False)
+            success = self.execute_arm_motion(
+                place_arm_target,
+                place_ee_rpy,
+                q_path=None,
+                gripper_force=False,
+                segment_label="arm_2_place",
+                merge_with_previous=True,
+            )
 
             # Return base to initial position
-            success = self.execute_base_motion(original_base_pos, path=None)
+            success = self.execute_base_motion(
+                original_base_pos,
+                path=None,
+                segment_label="base_3_return",
+            )
             # if not success:
             #     print("❌ Task failed: base motion to place unsuccessful")
             #     return False
