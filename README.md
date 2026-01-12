@@ -56,9 +56,6 @@ This codebase provides a hierarchical motion planning system for mobile manipula
 
 ### Simulation Environment
 
-![Bar Environment](images/bar_environment.png)
-*Figure 2: Bar environment with static obstacles (tables, chairs, bar counter) and dynamic obstacles*
-
 The simulation uses a realistic bar setting with:
 - Room dimensions: 20m × 10m
 - Static furniture: bar counter, tables, chairs, cabinets
@@ -298,15 +295,15 @@ Available presets include:
 The following figures compare different global planning algorithms for base navigation:
 
 #### PRM (Probabilistic Roadmap)
-![PRM Path Planning](readme_imgs/results/PRM_sampling_map.png)
+![PRM Path Planning](readme_imgs/PRM_sampling_map.png)
 *Figure 3: PRM generates a roadmap of collision-free configurations, providing fast queries once built*
 
 #### RRT (Rapidly-exploring Random Tree)
-![RRT Path Planning](readme_imgs/results/RRT_sampling_map.png)
+![RRT Path Planning](readme_imgs/RRT_sampling_map.png)
 *Figure 4: RRT explores the space incrementally, finding paths quickly but with suboptimal length*
 
 #### RRT* (Optimal RRT)
-![RRT* Path Planning](readme_imgs/results/RRT_star_sampling_map.png)
+![RRT* Path Planning](readme_imgs/RRT_star_sampling_map.png)
 *Figure 5: RRT* refines the tree to converge toward optimal paths, trading computation time for path quality*
 
 ### Performance Metrics
