@@ -23,7 +23,7 @@ CONFIGS = {
         'description': 'Base uses PRM + MPC tracking, Arm uses direct planning',
         'base_mode': 'tracker',
         'base_global_planner': 'prm',
-        'prm_samples': 200,
+        'prm_samples': 500,
         'prm_k_neighbors': 20,
         'arm_mode': 'planner',
         'base_horizon': 25,

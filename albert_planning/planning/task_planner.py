@@ -367,9 +367,13 @@ class MobileManipulationTask:
                 smooth_points = self.config.get('smooth_points', 400)
                 path = smooth_path(path, num_points=smooth_points)
                 print(f"Tracking processed path: {len(path)} waypoints")
+            
                 
             else:
                 print(f"Tracking path without processing: {len(path)} waypoints")
+
+            if self.metrics:
+                self.metrics.add_global_path(path)
             
             
             if len(path) > 0: # [FIX] Double check if smoothing returned an empty path
