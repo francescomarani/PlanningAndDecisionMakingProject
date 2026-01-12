@@ -578,6 +578,18 @@ class MobileManipulationTask:
         """
         print(f"\n=== ARM MOTION ===")
         print(f"Target EE: {target_ee_pos}")
+
+
+        # ============================================================
+        # NUOVO: Pausa ostacoli dinamici mentre il braccio si muove
+        # ============================================================
+        saved_velocities = []
+        if hasattr(self.env, 'dynamic_obstacles') and self.env.dynamic_obstacles:
+            for obs in self.env.dynamic_obstacles:
+                saved_velocities.append(obs.velocity.copy())
+                obs.velocity = np.zeros(2)
+            print("⏸️  Dynamic obstacles paused for arm motion")
+        # ============================================================
         
         if target_ee_rpy is not None:
             print(f" Orientation: {target_ee_rpy}")
@@ -593,6 +605,14 @@ class MobileManipulationTask:
         
         if q_target is None:
             print("⚠ IK failed")
+            # ============================================================
+            # NUOVO: Ripristina velocità anche se IK fallisce
+            # ============================================================
+            if saved_velocities:
+                for obs, vel in zip(self.env.dynamic_obstacles, saved_velocities):
+                    obs.velocity = vel
+                print("▶️  Dynamic obstacles resumed")
+            # ============================================================
             return False
         
         print(f"Target joints: {q_target}")
@@ -723,12 +743,28 @@ class MobileManipulationTask:
                 print(f"✓ Arm target reached at step {t}")
                 print(f"  Final EE position: {ee_current}")
                 print(f"  Error: {ee_error*1000:.2f}mm")
+                # ============================================================
+                # NUOVO: Ripristina velocità ostacoli
+                # ============================================================
+                if saved_velocities:
+                    for obs, vel in zip(self.env.dynamic_obstacles, saved_velocities):
+                        obs.velocity = vel
+                    print("▶️  Dynamic obstacles resumed")
+                # ============================================================
                 return True
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE error = {ee_error*1000:.2f}mm")
         
         print(f"⚠ Arm motion timeout (error = {ee_error*1000:.2f}mm)")
+        # ============================================================
+        # NUOVO: Ripristina velocità ostacoli anche in caso di timeout
+        # ============================================================
+        if saved_velocities:
+            for obs, vel in zip(self.env.dynamic_obstacles, saved_velocities):
+                obs.velocity = vel
+            print("▶️  Dynamic obstacles resumed")
+        # ============================================================
         return False
     
     def _get_arm_reference_window(self, q_path: np.ndarray, current_idx: int) -> np.ndarray:
