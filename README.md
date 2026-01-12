@@ -14,7 +14,7 @@
 
 ## 🤖 Robot Platform
 
-![Albert Mobile Manipulator](images/albert_robot.png)
+![Albert Mobile Manipulator](readme_imgs/env.png)
 *Figure 1: Albert mobile manipulator in PyBullet simulation environment*
 
 **Albert** is a mobile manipulator consisting of:
