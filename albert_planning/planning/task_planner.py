@@ -10,6 +10,60 @@ from tqdm import tqdm
 from urdfenvs.urdf_common.generic_robot import ControlMode
 
 
+def get_reference_window_lookahead(path: np.ndarray, x_current: np.ndarray, 
+                                   N: int, lookahead_dist: float = 1.0) -> np.ndarray:
+    """
+    Extract reference window by looking ahead a fixed distance on the path.
+    NO waypoint switching, NO blocks!
+    
+    Args:
+        path: (T, 2) array of [x, y] waypoints
+        x_current: [x, y, theta] current state
+        N: MPC horizon
+        lookahead_dist: distance to look ahead [m]
+    
+    Returns:
+        ref: (3, N+1) reference [x, y, theta]
+    """
+    # Find closest point on path
+    dists = np.linalg.norm(path - x_current[:2], axis=1)
+    closest_idx = np.argmin(dists)
+    
+    # Compute arc lengths from closest point
+    arc_lengths = [0.0]
+    for i in range(closest_idx, len(path) - 1):
+        dist = np.linalg.norm(path[i+1] - path[i])
+        arc_lengths.append(arc_lengths[-1] + dist)
+    
+    # Extract reference by lookahead distance
+    ref = np.zeros((3, N + 1))
+    
+    for k in range(N + 1):
+        # Desired arc length
+        s_desired = k * lookahead_dist / N
+        
+        # Find corresponding index
+        if len(arc_lengths) > 0 and s_desired >= arc_lengths[-1]:
+            idx = len(path) - 1
+        else:
+            seg_idx = np.searchsorted(arc_lengths, s_desired)
+            idx = min(closest_idx + seg_idx, len(path) - 1)
+        
+        # Set reference
+        ref[0, k] = path[idx, 0]
+        ref[1, k] = path[idx, 1]
+        
+        # Compute orientation
+        if idx < len(path) - 1:
+            dx = path[idx + 1, 0] - path[idx, 0]
+            dy = path[idx + 1, 1] - path[idx, 1]
+            ref[2, k] = np.arctan2(dy, dx)
+        else:
+            ref[2, k] = x_current[2]
+    
+    return ref
+
+
 class MobileManipulationTask:
     """Coordinates base and arm motion for pick-and-place."""
     
@@ -163,31 +217,41 @@ class MobileManipulationTask:
             p.stepSimulation()
             time.sleep(1./240.)
                 
-    def compute_base_goal_from_target(self, target_pos: np.ndarray, 
-                                     approach_dist: float = 0.3) -> np.ndarray:
+    def compute_base_goal_from_target(self, target_pos: np.ndarray,
+                                    approach_dist: float = 0.3,
+                                    side: str = "left") -> np.ndarray:
         """
-        Compute base goal position to reach target with arm.
-        
+        Compute base goal position with sideways approach.
+
         Args:
-            target_pos: [x, y, z] target position
-            approach_dist: distance from target for base
-        
+            target_pos: [x, y, z]
+            approach_dist: lateral distance from target
+            side: "left" or "right"
+
         Returns:
-            [x, y, theta] base goal
+            [x, y, theta]
         """
-        # Simple approach: position base at approach_dist from target
-        direction = np.array([target_pos[0], target_pos[1]])
-        direction_norm = np.linalg.norm(direction)
-        
-        if direction_norm > 0:
-            direction = direction / direction_norm
+        target_xy = np.array(target_pos[:2])
+
+        # Direction from origin → target (or replace with base→target if available)
+        direction = target_xy
+        direction /= np.linalg.norm(direction) + 1e-6
+
+        # Perpendicular direction
+        if side == "left":
+            sideways = np.array([-direction[1], direction[0]])   # +90°
         else:
-            direction = np.array([1.0, 0.0])
-        
-        base_pos = np.array([target_pos[0], target_pos[1]]) - direction * approach_dist
-        theta = np.arctan2(target_pos[1] - base_pos[1], target_pos[0] - base_pos[0])
-        
+            sideways = np.array([direction[1], -direction[0]])   # -90°
+
+        # Base position sideways from target
+        base_pos = target_xy + sideways * approach_dist
+
+        # Base always faces the target
+        theta = np.arctan2(target_xy[1] - base_pos[1],
+                        target_xy[0] - base_pos[0])
+
         return np.array([base_pos[0], base_pos[1], theta])
+
     
     def compute_ee_orientation(self, target_pos: np.ndarray, 
                               grasp_type: str = 'top_down',
@@ -282,7 +346,6 @@ class MobileManipulationTask:
                 print(f"Tracking path without processing: {len(path)} waypoints")
             
             mode = "tracking"
-            path_idx = 0
         else:
             print(f"Direct MPC to goal")
             mode = "direct"
@@ -293,6 +356,11 @@ class MobileManipulationTask:
         self.phase = "base_moving"
         print("BASE STARTING POSITION:", self.get_base_position())
         
+        # ✅ Convert path to numpy array ONCE (outside loop!)
+        if mode == "tracking" and path is not None:
+            path_array = np.array(path)
+            print(f"  Path array shape: {path_array.shape}")
+        
         for t in tqdm(range(max_steps), desc="Base motion"):
             x_current = self.get_base_position()
             
@@ -301,24 +369,14 @@ class MobileManipulationTask:
             self.base_history['positions'].append(x_current.copy())
             
             if mode == "tracking" and path is not None:
-                # print("PATH SAMPLES", path)
-                # Waypoint tracking logic
-                if path_idx < len(path):
-                    target_pt = path[path_idx]
-                    #print("TARGET POINT:", target_pt)
-                    #print("CURRENT POSITION:", x_current)
-                    dist_to_waypoint = np.linalg.norm(x_current[:2] - np.array(target_pt))
-                    
-                    # Switch to next waypoint if close enough
-                    if dist_to_waypoint < 0.4 and path_idx < len(path) - 1:
-                        path_idx += 1
-                        print(f"  Reached waypoint {path_idx}/{len(path)}")
-                    
-                    # Extract reference window for MPC horizon
-                    ref_window = self._get_base_reference_window(path, path_idx, x_current)
-                    self.base_controller.set_reference_trajectory(ref_window)
-                
-                # Solve MPC with trajectory tracking
+                # Fixed lookahead, NO waypoint switching!
+                ref_window = get_reference_window_lookahead(
+                    path_array, 
+                    x_current, 
+                    self.base_controller.N,
+                    lookahead_dist=1.5  # Look 1.5m ahead
+                )
+                self.base_controller.set_reference_trajectory(ref_window)
                 u_base, _, _ = self.base_controller.solve(x_current)
             else:
                 # Direct MPC (no trajectory, just goal in cost function)
@@ -355,40 +413,6 @@ class MobileManipulationTask:
         print(f"⚠ Base motion timeout (distance = {distance:.3f}m)")
         return False
     
-    def _get_base_reference_window(self, path: List, current_idx: int, 
-                                   x_current: np.ndarray) -> np.ndarray:
-        """
-        Extract reference window from path for MPC horizon.
-        
-        Args:
-            path: list of (x, y) waypoints
-            current_idx: current waypoint index
-            x_current: current state [x, y, theta]
-        
-        Returns:
-            ref_window: (3, N+1) reference [x, y, theta] for MPC
-        """
-        N = self.base_controller.N
-        ref_window = np.zeros((3, N + 1))
-        
-        # Fill reference from path
-        for k in range(N + 1):
-            path_idx = min(current_idx + k, len(path) - 1)
-            # print("FILLING REF WINDOW: path_idx:", path_idx)
-            ref_window[0, k] = path[path_idx][0]  # x
-            ref_window[1, k] = path[path_idx][1]  # y
-            # print("REF WINDOW:", ref_window)
-            
-            # Compute orientation toward next waypoint
-            if path_idx < len(path) - 1:
-                dx = path[path_idx + 1][0] - path[path_idx][0]
-                dy = path[path_idx + 1][1] - path[path_idx][1]
-                ref_window[2, k] = np.arctan2(dy, dx)
-            else:
-                # At goal, use final orientation
-                ref_window[2, k] = x_current[2]
-        
-        return ref_window
     
     def execute_arm_motion(self, target_ee_pos: np.ndarray, target_ee_rpy: np.ndarray, max_steps: int = 300,
                           tolerance: float = 0.015, q_path: Optional[np.ndarray] = None, gripper_force: bool = False) -> bool:
@@ -505,6 +529,7 @@ class MobileManipulationTask:
             
             if t % 20 == 0:
                 print(f"  Step {t}: EE position = {ee_current}, target = {target_ee_pos}")
+                print(f"           Joint positions = {q_current}")
             
             if mode == "tracking" and q_path is not None:
                 # Extract reference window for MPC

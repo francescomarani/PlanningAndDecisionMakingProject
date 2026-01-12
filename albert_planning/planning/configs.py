@@ -23,7 +23,7 @@ CONFIGS = {
         'description': 'Base uses PRM + MPC tracking, Arm uses direct planning',
         'base_mode': 'tracker',
         'base_global_planner': 'prm',
-        'prm_samples': 2000,
+        'prm_samples': 1000,
         'prm_k_neighbors': 40,
         'arm_mode': 'planner',
         'base_horizon': 25,
@@ -61,7 +61,7 @@ CONFIGS = {
         'description': 'Arm uses PRM + MPC tracking in joint space',
         'base_mode': 'planner',
         'arm_mode': 'tracker',
-        'arm_global_planner': 'prm',
+        'arm_global_planner': 'rrt',
         'arm_prm_samples': 500,
         'arm_prm_k_neighbors': 10,
         'base_horizon': 20,
@@ -88,20 +88,15 @@ CONFIGS = {
     'both_tracker_prm': {
         'description': 'Both base and arm use PRM + MPC tracking',
         'base_mode': 'tracker',
-        'base_global_planner': 'prm',
+        'base_global_planner': 'rrt*',
         'prm_samples': 100,
         'prm_k_neighbors': 15,
         'arm_mode': 'tracker',
-        'arm_global_planner': 'prm',
-        'arm_prm_samples': 100,
+        'arm_global_planner': 'rrt',
+        'arm_prm_samples': 1000,
         'arm_prm_k_neighbors': 15,
-        'base_horizon': 25,
-        'arm_horizon': 25,
-        'base_wx': 70.0,
-        'base_wu': 5.0,
-        'arm_wq': 70.0,
-        'arm_wv': 8.0,
-        'arm_wa': 0.8,
+        'base_horizon': 100,
+        'arm_horizon': 50,
     },
     
     'both_tracker_mixed': {
@@ -122,25 +117,6 @@ CONFIGS = {
         'arm_wa': 0.9,
     },
     
-    # Comparison presets (for benchmarking)
-    'compare_prm_vs_rrt': {
-        'description': 'Benchmark PRM vs RRT (use with different --base_global_planner)',
-        'base_mode': 'tracker',
-        'base_global_planner': 'prm',  # Change to 'rrt' or 'rrt*' for comparison
-        'prm_samples': 1000,
-        'rrt_max_iter': 3000,
-        'base_horizon': 25,
-        'arm_mode': 'planner',
-    },
-    
-    'compare_planner_vs_tracker': {
-        'description': 'Benchmark PLANNER vs TRACKER modes',
-        'base_mode': 'planner',  # Change to 'tracker' for comparison
-        'base_global_planner': 'prm',
-        'prm_samples': 1000,
-        'base_horizon': 25,
-        'arm_mode': 'planner',
-    },
 }
 
 

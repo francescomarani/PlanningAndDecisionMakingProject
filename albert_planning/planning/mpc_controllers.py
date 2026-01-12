@@ -10,10 +10,10 @@ from typing import Optional, List
 class BaseMPC:
     """MPC for differential drive with obstacle avoidance and trajectory tracking."""
     
-    def __init__(self, dynamics, N, x_target=None, wx=50.0, wu=20.0, 
-                 max_iter=30, warm_start=True, obstacles=None,
+    def __init__(self, dynamics, N, x_target=None, wx=50.0, wu=5.0, 
+                 max_iter=50, warm_start=True, obstacles=None,
                  obs_radius=0.2, robot_radius=0.05,
-                 safety_margin=0.0, use_soft_constraints=True, env=None):
+                 safety_margin=0.5, use_soft_constraints=True, env=None):
         self.dynamics = dynamics
         self.N = N
         
@@ -28,12 +28,12 @@ class BaseMPC:
         
         # Obstacle avoidance
         self.env = env
-        self.obstacles = obstacles if obstacles is not None else []
+        # self.obstacles = obstacles if obstacles is not None else []
         self.obs_radius = obs_radius
         self.safety_margin = safety_margin
         self.use_soft_constraints = use_soft_constraints
         self.robot_radius = robot_radius
-        self.soft_constraint_weight = 30.0  # Weight for soft constraint penalty
+        self.soft_constraint_weight = 5000.0  # Weight for soft constraint penalty
         self.constraint_every_n_steps = 3  # Apply obstacle constraints every N steps
         self.env = env  # Environment to get obstacles from
         
@@ -88,11 +88,11 @@ class BaseMPC:
             opti.subject_to(opti.bounded(self.dynamics.x_min[1], X[k][1], self.dynamics.x_max[1]))
         
             # Obstacle avoidance (soft constraint with barrier)
-            for obs in self.obstacles:
-                obs_x, obs_y = obs[:2]
-                dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
-                # Barrier cost to keep distance > min_dist
-                cost += 30.0 / (dist_sq + 0.1)  # Inverse barrier
+            # for obs in self.obstacles:
+            #     obs_x, obs_y = obs[:2]
+            #     dist_sq = (X[k][0] - obs_x)**2 + (X[k][1] - obs_y)**2
+            #     # Barrier cost to keep distance > min_dist
+            #     cost += 30.0 / (dist_sq + 0.1)  # Inverse barrier
         
         # Terminal cost
         terminal_error = X[-1][:2] - p_x_ref[-1][:2]
@@ -101,8 +101,8 @@ class BaseMPC:
         # COLLISION AVOIDANCE - Use obstacles from environment
         # =====================================================================
         
-        # self.obstacles = self.env.get_obstacles() if self.env is not None else []
-        if len(self.obstacles) > 0 and False:
+        self.obstacles = self.env.get_obstacles() if self.env is not None else []
+        if len(self.obstacles) > 0:
             total_clearance = self.robot_radius + self.safety_margin
             
             for k in range(N + 1):

@@ -50,7 +50,7 @@ Examples:
     parser.add_argument('--initial_x', type=float, default=0.0, help='Starting X position [m]')
     parser.add_argument('--initial_y', type=float, default=0.0, help='Starting Y position [m]')
     parser.add_argument('--initial_z', type=float, default=0.15, help='Starting Y position [m]')
-    parser.add_argument('--initial_theta', type=float, default=2.0, help='Starting orientation [rad]')
+    parser.add_argument('--initial_theta', type=float, default=0.0, help='Starting orientation [rad]')
     parser.add_argument('--target_x', type=float, default=-0.3, help='Target X position [m]')
     parser.add_argument('--target_y', type=float, default=-0.5, help='Target Y position [m]')
     parser.add_argument('--target_z', type=float, default=1.0, help='Target Z position [m]')

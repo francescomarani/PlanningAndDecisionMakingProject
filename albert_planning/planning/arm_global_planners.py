@@ -15,7 +15,9 @@ class ArmBasePlanner:
     
     def __init__(self, robot, arm_pb_idxs: List[int], 
                  q_min: np.ndarray, q_max: np.ndarray,
-                 step_size: float = 0.2):
+                 step_size: float = 0.05,
+                 use_direct: bool = True,
+                 load_world_fn=None):
         """
         Args:
             robot: Robot instance
@@ -23,6 +25,8 @@ class ArmBasePlanner:
             q_min: Joint lower limits (n,)
             q_max: Joint upper limits (n,)
             step_size: Step size in joint space [rad]
+            use_direct: If True, uses p.DIRECT client for collision checking
+            load_world_fn: Optional function(client_id) to load obstacles in DIRECT
         """
         self.robot = robot
         self.arm_pb_idxs = arm_pb_idxs
@@ -30,6 +34,71 @@ class ArmBasePlanner:
         self.q_max = np.asarray(q_max)
         self.n_joints = len(arm_pb_idxs)
         self.step_size = step_size
+        
+        # p.DIRECT client for collision checking (separate from GUI)
+        self._use_direct = use_direct
+        self._cid = None  # DIRECT client ID
+        self._robot_id = robot._robot  # Default: use GUI robot
+        
+        if use_direct:
+            self._create_direct_client(load_world_fn)
+    
+    def _create_direct_client(self, load_world_fn):
+        """Create separate p.DIRECT physics client for collision checking."""
+        try:
+            # Create DIRECT client (no rendering)
+            self._cid = p.connect(p.DIRECT)
+            
+            # Load robot URDF in DIRECT
+            urdf_path = getattr(self.robot, '_urdf_file', None)
+            if urdf_path is None:
+                print("⚠ No URDF found, disabling p.DIRECT")
+                p.disconnect(self._cid)
+                self._use_direct = False
+                self._cid = None
+                return
+            
+            self._robot_id = p.loadURDF(
+                urdf_path,
+                useFixedBase=True,
+                flags=p.URDF_USE_SELF_COLLISION,
+                physicsClientId=self._cid
+            )
+            
+            # Load obstacles if provided
+            if load_world_fn is not None:
+                load_world_fn(self._cid)
+            
+            num_bodies = p.getNumBodies(physicsClientId=self._cid)
+            print(f"✓ p.DIRECT client created for arm planning")
+            print(f"  Client ID: {self._cid}")
+            print(f"  Robot ID: {self._robot_id}")
+            print(f"  Bodies: {num_bodies}")
+            
+        except Exception as e:
+            print(f"⚠ Failed to create p.DIRECT client: {e}")
+            if self._cid is not None:
+                try:
+                    p.disconnect(self._cid)
+                except:
+                    pass
+            self._use_direct = False
+            self._cid = None
+            self._robot_id = self.robot._robot
+    
+    def close(self):
+        """Disconnect p.DIRECT client."""
+        if self._cid is not None:
+            try:
+                p.disconnect(self._cid)
+                print("✓ p.DIRECT client disconnected")
+            except:
+                pass
+            self._cid = None
+    
+    def __del__(self):
+        """Cleanup on deletion."""
+        self.close()
     
     def is_free(self, q: np.ndarray) -> bool:
         """
@@ -45,19 +114,35 @@ class ArmBasePlanner:
         if np.any(q < self.q_min) or np.any(q > self.q_max):
             return False
         
+        # Use DIRECT client if available, otherwise use GUI client
+        cid = self._cid if self._cid is not None else 0
+        rid = self._robot_id
+        
         # Set robot to configuration
         for i, pb_idx in enumerate(self.arm_pb_idxs):
-            p.resetJointState(self.robot._robot, pb_idx, q[i])
+            p.resetJointState(rid, pb_idx, float(q[i]), physicsClientId=cid)
         
         # Check self-collision
-        contact_points = p.getContactPoints(self.robot._robot, self.robot._robot)
+        contact_points = p.getContactPoints(rid, rid, physicsClientId=cid)
         if len(contact_points) > 0:
             return False
         
-        # Check environment collision (optional - add obstacles if needed)
-        # contact_points = p.getContactPoints(self.robot._robot)
-        # if len(contact_points) > 0:
-        #     return False
+        # Check environment collision
+        contact_points = p.getContactPoints(bodyA=rid, physicsClientId=cid)
+        for cp in contact_points:
+            body_b = cp[2]
+            # Skip self-collision (already checked)
+            if body_b == rid:
+                continue
+            # Skip floor/plane
+            try:
+                body_name = p.getBodyInfo(body_b, physicsClientId=cid)[1].decode('utf-8').lower()
+                if 'floor' in body_name or 'plane' in body_name:
+                    continue
+            except:
+                pass
+            # Found collision with obstacle
+            return False
         
         return True
     
@@ -92,8 +177,10 @@ class ArmBasePlanner:
 class ArmPRMPlanner(ArmBasePlanner):
     """PRM planner for manipulator arm in joint space."""
     
-    def __init__(self, robot, arm_pb_idxs, q_min, q_max, step_size=0.2):
-        super().__init__(robot, arm_pb_idxs, q_min, q_max, step_size)
+    def __init__(self, robot, arm_pb_idxs, q_min, q_max, step_size=0.2,
+                 use_direct=True, load_world_fn=None):
+        super().__init__(robot, arm_pb_idxs, q_min, q_max, step_size, 
+                        use_direct, load_world_fn)
         self.graph = {}
         self.samples = []
         self.kdtree = None
@@ -250,8 +337,10 @@ class ArmPRMPlanner(ArmBasePlanner):
 class ArmRRTPlanner(ArmBasePlanner):
     """RRT planner for manipulator arm."""
     
-    def __init__(self, robot, arm_pb_idxs, q_min, q_max, step_size=0.3):
-        super().__init__(robot, arm_pb_idxs, q_min, q_max, step_size)
+    def __init__(self, robot, arm_pb_idxs, q_min, q_max, step_size=0.3,
+                 use_direct=True, load_world_fn=None):
+        super().__init__(robot, arm_pb_idxs, q_min, q_max, step_size,
+                        use_direct, load_world_fn)
         self.tree = []
         self.parents = {}
     
@@ -329,16 +418,34 @@ class ArmRRTPlanner(ArmBasePlanner):
         return None
 
 
-def get_arm_planner(planner_type: str, robot, arm_pb_idxs, q_min, q_max):
-    """Factory function for arm planners."""
+def get_arm_planner(planner_type: str, robot, arm_pb_idxs, q_min, q_max,
+                   use_direct: bool = True, load_world_fn=None):
+    """
+    Factory function for arm planners.
+    
+    Args:
+        planner_type: 'prm', 'rrt', or 'rrt*'
+        robot: Robot instance
+        arm_pb_idxs: PyBullet joint indices
+        q_min: Joint lower limits
+        q_max: Joint upper limits
+        use_direct: If True, uses p.DIRECT client for collision checking
+        load_world_fn: Optional function(client_id) to load obstacles in DIRECT
+    
+    Returns:
+        Arm planner instance
+    """
     if planner_type.lower() == 'prm':
-        return ArmPRMPlanner(robot, arm_pb_idxs, q_min, q_max)
+        return ArmPRMPlanner(robot, arm_pb_idxs, q_min, q_max, 
+                            use_direct=use_direct, load_world_fn=load_world_fn)
     elif planner_type.lower() == 'rrt':
-        return ArmRRTPlanner(robot, arm_pb_idxs, q_min, q_max)
+        return ArmRRTPlanner(robot, arm_pb_idxs, q_min, q_max,
+                           use_direct=use_direct, load_world_fn=load_world_fn)
     elif planner_type.lower() == 'rrt*':
         # TODO: Implement RRT* for arm
         print("⚠ RRT* not yet implemented for arm, using RRT")
-        return ArmRRTPlanner(robot, arm_pb_idxs, q_min, q_max)
+        return ArmRRTPlanner(robot, arm_pb_idxs, q_min, q_max,
+                           use_direct=use_direct, load_world_fn=load_world_fn)
     else:
         raise ValueError(f"Unknown arm planner: {planner_type}")
 
