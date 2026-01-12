@@ -8,10 +8,14 @@ from urdfenvs.urdf_common.urdf_env import UrdfEnv
 from mpscenes.obstacles.box_obstacle import BoxObstacle
 
 BOTTLE_POSES = [
-    [-1.55, 1.0, 0.75],
-    [-1.9, -2.60, 0.85]
+    [-1.55, 1.0, 0.75], # Middle table
+    [-1.9, -2.55, 0.75], # Left top table
+    [-1.65, 5.65, 0.75], # Right top table
+    [2.55, 6.75, 0.75], # Right down table
+    [2.55, -4.75, 0.75], # Left bottom table
+    [1.8, -2.25, 0.8], # Right side of barstool
+    [2.2, 2.25, 0.8],  # Left side of barstool
 ]
-
 
 
 class DynamicObstacle:
