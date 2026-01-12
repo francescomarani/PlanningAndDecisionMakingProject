@@ -498,8 +498,9 @@ def main():
             plot_roadmap, BaseHistory, ArmHistory, TaskHistory
         )
         
-        obstacles = getattr(env, 'obstacles', [])
-
+        #obstacles = getattr(env, 'obstacles', [])
+        obstacles = env.get_obstacles()
+        #obstacles = get_obstacles_from_env(env)
         # Convert tracked data to history objects (full)
         base_hist = None
         arm_hist = None
@@ -542,7 +543,7 @@ def main():
             plot_base_results(
                 base_seg_hist,
                 obstacles=obstacles,
-                save_path=f"base_results_{idx + 1}_{label}.png"
+                save_path=f"PLOTS/base_results_{idx + 1}_{label}.png"
             )
 
         joint_names = [f"J{i+1}" for i in range(7)]
@@ -568,7 +569,7 @@ def main():
                 task.arm_pb_idxs,
                 joint_names=joint_names,
                 obstacles=obstacles,
-                save_path=f"arm_results_{idx + 1}_{label}.png"
+                save_path=f"PLOTS/arm_results_{idx + 1}_{label}.png"
             )
         
         # Full task plot
@@ -587,7 +588,7 @@ def main():
                         start=(args.initial_x, args.initial_y),
                         goal=(task.base_history['goal'][0], task.base_history['goal'][1]),
                         obstacles=obstacles,
-                        save_path='base_roadmap.png')
+                        save_path='PLOTS/base_roadmap.png')
         
         print("✓ All plots generated")
     

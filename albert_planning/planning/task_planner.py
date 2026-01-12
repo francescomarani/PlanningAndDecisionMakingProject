@@ -328,7 +328,8 @@ class MobileManipulationTask:
         return ee_rpy
     
     def execute_base_motion(self, goal_pos: np.ndarray, max_steps: int = 700,
-                            tolerance: float = 0.1, path: Optional[List] = None, gripper_force: bool = False, **kwargs) -> bool:
+                            tolerance: float = 0.1, path: Optional[List] = None, gripper_force: bool = False, 
+                            log=True, **kwargs,) -> bool:
 
         """
         Execute base motion to goal.
@@ -482,7 +483,7 @@ class MobileManipulationTask:
             """
 
             # --- METRICS: LOG PHYSICS ---
-            if self.metrics:
+            if self.metrics and log:
                 self.metrics.log_step(u_base[0], u_base[1], x_current[0], x_current[1], self.dt)
             # ----------------------------
 
@@ -1075,7 +1076,8 @@ class MobileManipulationTask:
                 place_base_goal, 
                 path=place_path,
                 gripper_force=True, 
-                segment_label="base_2_place"
+                segment_label="base_2_place",
+                log=False
             )
             print("⚠ Proceeding to placement (ignoring potential base timeout)...")
             

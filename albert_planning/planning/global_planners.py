@@ -113,12 +113,12 @@ class PRMPlanner(BasePlanner):
     def find_path(self, start: Tuple, goal: Tuple) -> List[Tuple]:
         """A* search on roadmap."""
         # Check Validity
-        if not self.is_free(start):
-            print("Start is obstructed!")
-            return []
-        if not self.is_free(goal):
-            print("Goal is obstructed!")
-            return []
+        # if not self.is_free(start):
+        #     print("Start is obstructed!")
+        #     return []
+        # if not self.is_free(goal):
+        #     print("Goal is obstructed!")
+        #     return []
         
         # Add start/goal to graph
         start_idx = len(self.samples)
@@ -223,12 +223,12 @@ class RRTPlanner(BasePlanner):
         Returns:
             List of (x, y) waypoints or empty list if no path found
         """
-        if not self.is_free(start):
-            print("RRT: Start position is obstructed!")
-            return []
-        if not self.is_free(goal):
-            print("RRT: Goal position is obstructed!")
-            return []
+        # if not self.is_free(start):
+        #     print("RRT: Start position is obstructed!")
+        #     return []
+        # if not self.is_free(goal):
+        #     print("RRT: Goal position is obstructed!")
+        #     return []
 
         print(f"RRT: Planning with max_iter={max_iter}, goal_bias={goal_bias}...")
 
