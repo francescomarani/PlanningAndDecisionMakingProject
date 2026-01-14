@@ -348,19 +348,8 @@ The system generates:
 - Console logs with real-time feedback
 - PyBullet visualization (with `--render`)
 - Performance metrics (execution time, path length, accuracy)
-- Trajectory plots (stored in `PLOTS/` directory)
+- Trajectory plots 
 
----
-
-## 📝 Citation
-
-If you use this codebase in your research, please cite the appropriate references for the underlying methods (MPC, PRM, RRT, RRT*).
-
----
-
-## 📄 License
-
-[Specify your license here]
 
 ---
 
