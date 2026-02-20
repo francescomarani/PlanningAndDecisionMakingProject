@@ -2,7 +2,7 @@
 
 **Course**: Planning and Decision Making (RO47005)  
 **Institution**: TU Delft  
-**Academic Year**: 2024/2025  
+**Academic Year**: 2025/2026  
 
 **Project Team**:
 - Francesco Marani (6460216)
